@@ -287,12 +287,11 @@ not here. `ige256_decrypt` does not verify `msg_key`; callers must.
 
 ## FAQ
 
-### What is the difference between `tgcrypto-c`, `tgcrypto` and `TgCryptoRust`?
+### What is the difference between `tgcrypto-c` and `tgcrypto`?
 
-All three expose the same six functions under the `tgcrypto` import (see
+Both expose the same six functions under the `tgcrypto` import (see
 [Comparison with the original](#comparison-with-the-original)). Install only
-one of them: `pip uninstall tgcrypto TgCryptoRust` before
-`pip install tgcrypto-c`.
+one of them: `pip uninstall tgcrypto` before `pip install tgcrypto-c`.
 
 ### Is it a drop-in replacement? Do I need to change my code?
 
