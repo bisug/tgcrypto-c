@@ -170,12 +170,25 @@ static PyObject *ige(PyObject *const *args, Py_ssize_t nargs, uint8_t encrypt) {
         return NULL;
     }
 
-    if (n >= TGCRYPTO_GIL_THRESHOLD) {
-        Py_BEGIN_ALLOW_THREADS
-            ige256(data.buf, (uint8_t *) PyBytes_AS_STRING(out), (uint32_t) n, key.buf, iv.buf, encrypt);
-        Py_END_ALLOW_THREADS
-    } else {
-        ige256(data.buf, (uint8_t *) PyBytes_AS_STRING(out), (uint32_t) n, key.buf, iv.buf, encrypt);
+    /* Expand the key and copy the IV before releasing the GIL, so a
+     * concurrent mutation of the caller's buffers cannot affect them. */
+    {
+        tgcrypto_aes_context context;
+        uint8_t iv_copy[32];
+
+        tgcrypto_aes_context_init(&context, key.buf, (uint8_t) (encrypt ? 0 : 1));
+        memcpy(iv_copy, iv.buf, sizeof(iv_copy));
+
+        if (n >= TGCRYPTO_GIL_THRESHOLD) {
+            Py_BEGIN_ALLOW_THREADS
+                ige256_ctx(data.buf, (uint8_t *) PyBytes_AS_STRING(out), (uint32_t) n, &context, iv_copy, encrypt);
+            Py_END_ALLOW_THREADS
+        } else {
+            ige256_ctx(data.buf, (uint8_t *) PyBytes_AS_STRING(out), (uint32_t) n, &context, iv_copy, encrypt);
+        }
+
+        tgcrypto_wipe(iv_copy, sizeof(iv_copy));
+        tgcrypto_aes_context_wipe(&context);
     }
 
     release3(&data, &key, &iv);
@@ -275,14 +288,28 @@ static PyObject *ctr(PyObject *const *args, Py_ssize_t nargs) {
         return NULL;
     }
 
-    /* Keep the state byte in a C local: the GIL-free call must not read a
-     * Python buffer that another thread can change after validation. */
-    if (n >= TGCRYPTO_GIL_THRESHOLD) {
-        Py_BEGIN_ALLOW_THREADS
-            ctr256(data.buf, (uint8_t *) PyBytes_AS_STRING(out), (uint32_t) n, key.buf, iv.buf, &state_value);
-        Py_END_ALLOW_THREADS
-    } else {
-        ctr256(data.buf, (uint8_t *) PyBytes_AS_STRING(out), (uint32_t) n, key.buf, iv.buf, &state_value);
+    /* Expand the key and copy IV/state before releasing the GIL, so a
+     * concurrent mutation of the caller's buffers cannot affect them, and
+     * so an IV overlapping the data cannot corrupt later input reads.
+     * Results are written back after the call. */
+    {
+        tgcrypto_aes_context context;
+        uint8_t iv_copy[16];
+
+        tgcrypto_aes_context_init(&context, key.buf, 0);
+        memcpy(iv_copy, iv.buf, sizeof(iv_copy));
+
+        if (n >= TGCRYPTO_GIL_THRESHOLD) {
+            Py_BEGIN_ALLOW_THREADS
+                ctr256_ctx(data.buf, (uint8_t *) PyBytes_AS_STRING(out), (uint32_t) n, &context, iv_copy, &state_value);
+            Py_END_ALLOW_THREADS
+        } else {
+            ctr256_ctx(data.buf, (uint8_t *) PyBytes_AS_STRING(out), (uint32_t) n, &context, iv_copy, &state_value);
+        }
+
+        memcpy(iv.buf, iv_copy, sizeof(iv_copy));
+        tgcrypto_wipe(iv_copy, sizeof(iv_copy));
+        tgcrypto_aes_context_wipe(&context);
     }
 
     *(uint8_t *) state.buf = state_value;
@@ -369,12 +396,27 @@ static PyObject *cbc(PyObject *const *args, Py_ssize_t nargs, uint8_t encrypt) {
         return NULL;
     }
 
-    if (n >= TGCRYPTO_GIL_THRESHOLD) {
-        Py_BEGIN_ALLOW_THREADS
-            cbc256(data.buf, (uint8_t *) PyBytes_AS_STRING(out), (uint32_t) n, key.buf, iv.buf, encrypt);
-        Py_END_ALLOW_THREADS
-    } else {
-        cbc256(data.buf, (uint8_t *) PyBytes_AS_STRING(out), (uint32_t) n, key.buf, iv.buf, encrypt);
+    /* Expand the key and copy the IV before releasing the GIL, so a
+     * concurrent mutation of the caller's buffers cannot affect them.
+     * The final IV is written back after the call. */
+    {
+        tgcrypto_aes_context context;
+        uint8_t iv_copy[16];
+
+        tgcrypto_aes_context_init(&context, key.buf, (uint8_t) (encrypt ? 0 : 1));
+        memcpy(iv_copy, iv.buf, sizeof(iv_copy));
+
+        if (n >= TGCRYPTO_GIL_THRESHOLD) {
+            Py_BEGIN_ALLOW_THREADS
+                cbc256_ctx(data.buf, (uint8_t *) PyBytes_AS_STRING(out), (uint32_t) n, &context, iv_copy, encrypt);
+            Py_END_ALLOW_THREADS
+        } else {
+            cbc256_ctx(data.buf, (uint8_t *) PyBytes_AS_STRING(out), (uint32_t) n, &context, iv_copy, encrypt);
+        }
+
+        memcpy(iv.buf, iv_copy, sizeof(iv_copy));
+        tgcrypto_wipe(iv_copy, sizeof(iv_copy));
+        tgcrypto_aes_context_wipe(&context);
     }
 
     release3(&data, &key, &iv);
