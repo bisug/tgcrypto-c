@@ -18,10 +18,13 @@ It implements the cryptographic algorithms Telegram requires:
 - **`AES-256-CTR`** - used for [CDN encrypted files](https://core.telegram.org/cdn).
 - **`AES-256-CBC`** - used for [encrypted passport credentials](https://core.telegram.org/passport).
 
-Migrating from `tgcrypto` requires no code change: the six original functions
-keep their exact names, argument order, return types and output, which is
-bit-for-bit identical. One difference: CTR and CBC IVs (and the CTR state) must
-now be writable buffers; immutable `bytes` raise `BufferError`.
+Migrating from `tgcrypto` requires no code change for most callers: the six
+original functions keep their exact names, argument order, return types and
+output, which is bit-for-bit identical. **One breaking change:** CTR and CBC
+IVs (and the CTR state) must now be writable buffers; immutable `bytes`
+raise `BufferError`. Code passing `bytes` there must switch to `bytearray`
+(the original wrote into immutable bytes storage, which is undefined
+behaviour).
 
 ## Requirements
 
@@ -141,16 +144,25 @@ class CBCContext:
 > 16-byte counter `iv` and the 1-byte `state` in place, and `cbc256_*` mutates
 > the 16-byte `iv` to the last block — so those must be **writable**
 > (`bytearray`/`memoryview`). Immutable `bytes` there raises `BufferError`
-> instead of corrupting memory. Don't share one `iv`/`state` across threads.
+> instead of corrupting memory. Don't share one `iv`/`state` across threads,
+> and don't mutate `data` while a call is running. One-shot calls snapshot
+> the key and IV before releasing the GIL; the input buffer itself is read
+> in place during the call.
 
 `CTRContext.update()` is equivalent to repeated `ctr256_encrypt()` calls and
 retains the counter internally. It can also decrypt, because CTR encryption
-and decryption are the same XOR operation. A context is stateful and should
-not be used concurrently from multiple threads.
+and decryption are the same XOR operation. `update()` rejects empty input
+with `ValueError` for all context types.
 
 `IGEContext` and `CBCContext` retain their mode feedback between updates. Their
 input chunks must be non-empty and aligned to the 16-byte AES block size. Set
 `decrypt=True` when constructing a context for decryption.
+
+Concurrent `update()` calls on one context are serialized by an internal
+lock, so each call produces a valid chunk for its position in the stream;
+which thread gets which position is not deterministic. Synchronize
+externally when chunk assignment must be deterministic. Calling `update()`
+on a context whose `__init__` never completed raises `RuntimeError`.
 
 ## Usage
 
@@ -311,7 +323,11 @@ $ pip install tgcrypto-c
 
 ### Is it a drop-in replacement? Do I need to change my code?
 
-Yes. Keep the same `import tgcrypto` and the same six function calls.
+Keep the same `import tgcrypto` and the same six function calls. One
+exception: CTR/CBC IVs and the CTR state must be writable buffers
+(`bytearray`/`memoryview`); passing immutable `bytes` there now raises
+`BufferError` instead of writing into immutable storage. Change those
+arguments to `bytearray(...)` when upgrading.
 
 ### Which Python versions are supported?
 
@@ -342,10 +358,13 @@ out = context.update(chunk)
 
 ### Is it thread-safe? Can I use it from multiple threads?
 
-Yes. Large mode calls (8 KiB or more) release the GIL, so Python threads run AES
-concurrently and throughput scales with cores. Small calls hold the GIL for
-lower latency. A single context object is stateful, so give each thread its
-own context rather than sharing one.
+Yes, with separate buffers per call. Large mode calls (8 KiB or more) release
+the GIL, so Python threads run AES concurrently and throughput scales with
+cores. Small calls hold the GIL for lower latency. Concurrent `update()`
+calls on one context are serialized by an internal lock (chunk order between
+threads is not deterministic), but one-shot calls sharing one caller-owned
+`iv`/`state` buffer across threads are not safe: give each thread its own
+buffers or its own context.
 
 ### Is it secure? Has it been audited?
 
