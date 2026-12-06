@@ -72,21 +72,18 @@ $ pip install -U git+https://github.com/bisug/tgcrypto-c
 ## Performance
 
 On x86/x86-64 CPUs with AES-NI support, the library automatically uses
-hardware-accelerated AES instructions, detected once at runtime. On every other
+hardware-accelerated AES instructions, detected at runtime. On every other
 platform (or CPU without AES-NI) it falls back to the portable software
 implementation. Both paths produce bit-for-bit identical output.
 
-Run the local benchmark with:
-
-``` bash
-$ python benchmarks/bench_modes.py
-```
-
 Large mode calls (8 KiB or more) release the GIL, so Python threads run AES
-concurrently and throughput scales with cores. Measure that with:
+concurrently and throughput scales with cores. Benchmarks (one-shot vs
+context cost, and thread scaling; buffers preallocated, best of repeats):
 
 ``` bash
-$ python benchmarks/bench_threads.py
+$ python benchmarks/bench.py             # both
+$ python benchmarks/bench.py --bench compare
+$ python benchmarks/bench.py --bench threads
 ```
 
 To build without the hardware acceleration path, define `TGCRYPTO_NO_AESNI`.
