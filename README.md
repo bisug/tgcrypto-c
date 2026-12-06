@@ -402,6 +402,15 @@ Open an issue at
 
 ## Changelog
 
+### 1.3.4
+
+* Serialize concurrent `update()` calls on one context with an internal lock; output is now a valid sequential interleaving under races.
+* Reject `update()` on contexts whose `__init__` never completed (`RuntimeError`) instead of encrypting under a zero expanded key.
+* Snapshot key/IV/state under the GIL in one-shot calls before releasing it, so aliased IV/data views and concurrent buffer writes cannot corrupt results; AES-NI and software CTR now agree for overlapping views.
+* Fix CTR index overflow near 4 GiB, avoid generating a discarded keystream block at exact boundaries in the software path, and replace misaligned `uint32_t` loads in software AES with `memcpy` loads.
+* Ship `tgcrypto.pyi` in wheels, broaden stub buffer types, and mark one-shot/`update()` parameters positional-only to match runtime.
+* Separate key/IV size error messages in `IGEContext`/`CBCContext`; check AES-NI OS support on MSVC; test the `TGCRYPTO_NO_AESNI` build and wheel stub contents in CI; gate PyPI publish on tag/version match.
+
 ### 1.3.3
 
 * Encrypt eight CTR blocks per iteration on AES-NI, up from four, to keep the AES pipeline fuller on bulk data.
