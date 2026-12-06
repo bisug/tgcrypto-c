@@ -41,33 +41,37 @@ def main():
         cases = (
             (
                 "CTR",
-                lambda: tgcrypto.ctr256_encrypt(
+                lambda data=data: tgcrypto.ctr256_encrypt(
                     data, key, bytearray(16), bytearray(1)
                 ),
                 tgcrypto.CTRContext(key, bytes(16)),
             ),
             (
                 "CTR-state7",
-                lambda: tgcrypto.ctr256_encrypt(
+                lambda data=data: tgcrypto.ctr256_encrypt(
                     data, key, bytearray(16), bytearray([7])
                 ),
                 tgcrypto.CTRContext(key, bytes(16), 7),
             ),
             (
                 "IGE",
-                lambda: tgcrypto.ige256_encrypt(data, key, bytes(32)),
+                lambda data=data: tgcrypto.ige256_encrypt(data, key, bytes(32)),
                 tgcrypto.IGEContext(key, bytes(32)),
             ),
             (
                 "CBC",
-                lambda: tgcrypto.cbc256_encrypt(data, key, bytearray(16)),
+                lambda data=data: tgcrypto.cbc256_encrypt(data, key, bytearray(16)),
                 tgcrypto.CBCContext(key, bytes(16)),
             ),
         )
 
         for name, oneshot, context in cases:
             oneshot_ns = measure(oneshot, number, args.repeat)
-            context_ns = measure(lambda: context.update(data), number, args.repeat)
+            context_ns = measure(
+                lambda context=context, data=data: context.update(data),
+                number,
+                args.repeat,
+            )
             print(
                 f"{name},{size},{oneshot_ns:.1f},{context_ns:.1f},"
                 f"{oneshot_ns / context_ns:.2f}"
