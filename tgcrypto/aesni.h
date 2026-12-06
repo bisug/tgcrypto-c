@@ -53,23 +53,19 @@
 #define TGCRYPTO_AESNI_TARGET __attribute__((target("aes,ssse3"), unused))
 #endif
 
+/* No mutable cache: this runs at context creation and must stay race-free
+ * on free-threaded builds. libgcc/compiler-rt cache CPUID internally. */
 static TGCRYPTO_AESNI_TARGET int tgcrypto_aesni_available(void) {
-    static int cached = -1;
-
-    if (cached < 0) {
 #if defined(_MSC_VER)
-        int info[4];
+    int info[4];
 
-        __cpuid(info, 1);
-        /* Require AES plus OSXSAVE/XMM OS support before issuing AES insns. */
-        cached = ((info[2] >> 25) & 1) && ((info[2] >> 27) & 1) &&
-                 ((info[2] >> 1) & 1) && ((_xgetbv(0) & 0x2) != 0);
+    __cpuid(info, 1);
+    /* Require AES plus OSXSAVE/XMM OS support before issuing AES insns. */
+    return ((info[2] >> 25) & 1) && ((info[2] >> 27) & 1) &&
+           ((info[2] >> 1) & 1) && ((_xgetbv(0) & 0x2) != 0);
 #else
-        cached = __builtin_cpu_supports("aes") ? 1 : 0;
+    return __builtin_cpu_supports("aes") ? 1 : 0;
 #endif
-    }
-
-    return cached;
 }
 
 static TGCRYPTO_AESNI_TARGET __m128i tgcrypto_aesni_encrypt_block(__m128i block, const __m128i roundKeys[15]) {
