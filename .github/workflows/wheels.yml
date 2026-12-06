@@ -4,6 +4,7 @@ on:
   push:
     branches: [master]
     tags: ["v*"]
+    paths-ignore: ["*.md", "**/*.md", "benchmarks/**", "COPYING*", "NOTICE"]
   pull_request:
     paths-ignore: ["*.md", "**/*.md", "benchmarks/**", "COPYING*", "NOTICE"]
   release:
@@ -121,6 +122,12 @@ jobs:
 
   sdist:
     name: Build source distribution
+    # Release-only: everyday pushes/PRs get compile+test signal from the
+    # test jobs; building distribution artifacts there costs ~1 min with
+    # no extra signal. Publish needs this job, and only runs on release.
+    if: >-
+      github.event_name == 'workflow_dispatch' || github.event_name == 'release' ||
+      (github.event_name == 'push' && github.ref_type == 'tag')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
 
@@ -146,7 +153,13 @@ jobs:
           path: dist/*.tar.gz
 
   build_wheels:
-    name: Build wheels on ${{ matrix.os }}
+    name: Build wheels on ${{ matrix.os }} [${{ matrix.build }}]
+    # Release-only (see sdist job). Split by Python-version group so the
+    # three groups build in parallel runners instead of sequentially in
+    # one job; union of the patterns = previous cibuildwheel default set.
+    if: >-
+      github.event_name == 'workflow_dispatch' || github.event_name == 'release' ||
+      (github.event_name == 'push' && github.ref_type == 'tag')
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
@@ -154,6 +167,10 @@ jobs:
       matrix:
         # One native runner per architecture; no emulation or cross-compiling.
         os: [ubuntu-24.04, ubuntu-24.04-arm, windows-2025, macos-15-intel, macos-latest]
+        build:
+          - "cp39-* cp310-* cp311-*"
+          - "cp312-* cp313-* cp314-*"
+          - "cp315-* cp314t-* cp315t-*"
 
     steps:
       - uses: actions/checkout@v7
@@ -172,6 +189,7 @@ jobs:
         uses: pypa/cibuildwheel@v4.3
         env:
           CIBW_CACHE_PATH: ${{ runner.temp }}/cibw-cache
+          CIBW_BUILD: ${{ matrix.build }}
           CIBW_TEST_REQUIRES: pytest pycryptodome
           CIBW_TEST_COMMAND: python -m pytest {project}/tests
 
