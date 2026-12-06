@@ -46,7 +46,7 @@ class TestNistCtr(unittest.TestCase):
 
 class TestCryptographyCtr(unittest.TestCase):
     # Vectors from pyca/cryptography's AES-256-CTR test data.
-    VECTORS = [
+    VECTORS = (
         (
             "776BEFF2851DB06F4C8A0542C8696F6C6A81AF1EEC96B4D37FC1D689E6C1C104",
             "00000060DB5672C97AA8F0B200000001",
@@ -65,7 +65,7 @@ class TestCryptographyCtr(unittest.TestCase):
             "000102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F20212223",
             "EB6C52821D0BBBF7CE7594462ACA4FAAB407DF866569FD07F48CC0B583D6071F1EC0E6B8",
         ),
-    ]
+    )
 
     def test_vectors(self):
         for key_hex, iv_hex, plain_hex, cipher_hex in self.VECTORS:
