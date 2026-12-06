@@ -47,6 +47,38 @@ jobs:
       - name: Run tests
         run: python -m pytest
 
+  test-freethreaded:
+    name: Test free-threaded (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.14t", "3.15t"]
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Confirm GIL is disabled
+        run: python -c "import sys; assert not sys._is_gil_enabled(), 'expected free-threaded build'"
+
+      - name: Install dependencies
+        run: python -m pip install pytest pycryptodome cryptography
+
+      - name: Build and install extension
+        run: python -m pip install .
+
+      - name: Run tests
+        run: python -m pytest
+
   test-software:
     name: Test software fallback (no AES-NI)
     runs-on: ubuntu-24.04
@@ -150,7 +182,7 @@ jobs:
 
   publish:
     name: Publish to PyPI
-    needs: [test, test-software, sdist, build_wheels]
+    needs: [test, test-freethreaded, test-software, sdist, build_wheels]
     if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
