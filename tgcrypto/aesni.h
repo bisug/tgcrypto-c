@@ -61,7 +61,9 @@ static TGCRYPTO_AESNI_TARGET int tgcrypto_aesni_available(void) {
         int info[4];
 
         __cpuid(info, 1);
-        cached = (info[2] >> 25) & 1;
+        /* Require AES plus OSXSAVE/XMM OS support before issuing AES insns. */
+        cached = ((info[2] >> 25) & 1) && ((info[2] >> 27) & 1) &&
+                 ((info[2] >> 1) & 1) && ((_xgetbv(0) & 0x2) != 0);
 #else
         cached = __builtin_cpu_supports("aes") ? 1 : 0;
 #endif

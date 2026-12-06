@@ -23,8 +23,22 @@
 #define LROTL(x) (((x) << 8) | ((x) >> 24))
 #define LROTR(x) (((x) >> 8) | ((x) << 24))
 #define SWAP(x) ((LROTL((x)) & 0x00ff00ff) | (LROTR((x)) & 0xff00ff00))
-#define GET(p) SWAP(*((uint32_t *)(p)))
-#define PUT(ct, st) (*((uint32_t *)(ct)) = SWAP((st)))
+
+/* memcpy loads/stores avoid misaligned and strict-aliasing UB for views at
+ * odd offsets; the compiler folds them into plain load + byte swap. */
+static inline uint32_t get_word(const uint8_t *p) {
+    uint32_t v;
+    memcpy(&v, p, sizeof(v));
+    return SWAP(v);
+}
+
+static inline void put_word(uint8_t *p, uint32_t v) {
+    v = SWAP(v);
+    memcpy(p, &v, sizeof(v));
+}
+
+#define GET(p) get_word((const uint8_t *) (p))
+#define PUT(ct, st) put_word((uint8_t *) (ct), (st))
 
 static const uint32_t Te0[256] = {
     0xc66363a5, 0xf87c7c84, 0xee777799, 0xf67b7b8d, 0xfff2f20d, 0xd66b6bbd, 0xde6f6fb1, 0x91c5c554,

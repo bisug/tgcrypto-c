@@ -20,13 +20,11 @@
 
 #include "aes_context.h"
 
-#define MIN(a, b) (((a) < (b)) ? (a) : (b))
-
 void ctr256_ctx(const uint8_t in[], uint8_t out[], uint32_t length,
         const tgcrypto_aes_context *context, uint8_t iv[16],
         uint8_t *state) {
     uint8_t chunk[AES_BLOCK_SIZE];
-    uint32_t i, j, k;
+    uint32_t i, k;
 
     /* The AES-NI path reads the input directly and builds its round keys with
      * AES instructions; the software path below copies in -> out first and
@@ -151,7 +149,7 @@ void ctr256_ctx(const uint8_t in[], uint8_t out[], uint32_t length,
                 processed += 4 * AES_BLOCK_SIZE;
             }
 
-            while (processed + AES_BLOCK_SIZE <= length) {
+            while (length - processed >= AES_BLOCK_SIZE) {
                 c0 = _mm_loadu_si128((const __m128i *) iv);
                 ks0 = tgcrypto_aesni_encrypt_block(c0, roundKeys);
                 x = _mm_loadu_si128((const __m128i *) &in[processed]);
@@ -181,8 +179,10 @@ void ctr256_ctx(const uint8_t in[], uint8_t out[], uint32_t length,
                         if (++iv[k])
                             break;
 
-                    keystream = tgcrypto_aesni_encrypt_block(_mm_loadu_si128((const __m128i *) iv), roundKeys);
-                    _mm_storeu_si128((__m128i *) chunk, keystream);
+                    if (i + 1 < length) {
+                        keystream = tgcrypto_aesni_encrypt_block(_mm_loadu_si128((const __m128i *) iv), roundKeys);
+                        _mm_storeu_si128((__m128i *) chunk, keystream);
+                    }
                 }
             }
 
@@ -197,22 +197,23 @@ void ctr256_ctx(const uint8_t in[], uint8_t out[], uint32_t length,
     memcpy(out, in, length);
     aes256_encrypt(iv, chunk, context->expandedKey);
 
-    for (i = 0; i < length; i += AES_BLOCK_SIZE)
-        for (j = 0; j < MIN(length - i, AES_BLOCK_SIZE); ++j) {
-            out[i + j] ^= chunk[(*state)++];
+    /* Bytewise loop: the index cannot wrap for length <= UINT32_MAX, and
+     * the next keystream block is only generated when bytes remain. */
+    for (i = 0; i < length; ++i) {
+        out[i] ^= chunk[(*state)++];
 
-            if (*state >= AES_BLOCK_SIZE)
-                *state = 0;
+        if (*state >= AES_BLOCK_SIZE) {
+            *state = 0;
 
-            if (*state == 0) {
-                k = AES_BLOCK_SIZE;
-                while(k--)
-                    if (++iv[k])
-                        break;
+            k = AES_BLOCK_SIZE;
+            while (k--)
+                if (++iv[k])
+                    break;
 
+            if (i + 1 < length)
                 aes256_encrypt(iv, chunk, context->expandedKey);
-            }
         }
+    }
 
     tgcrypto_wipe(chunk, sizeof(chunk));
 }
