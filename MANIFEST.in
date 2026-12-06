@@ -1,3 +1,4 @@
 ## Include
-include COPYING COPYING.lesser NOTICE tgcrypto.pyi
+include COPYING COPYING.lesser NOTICE setup.py tgcrypto.pyi
 recursive-include tgcrypto *.c *.h
+recursive-include tests *.py *.rsp
