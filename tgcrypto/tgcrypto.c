@@ -939,7 +939,7 @@ PyDoc_STRVAR(
 
 PyDoc_STRVAR(
     ctr256_decrypt_docs,
-    "ctr256_decrypt(data, key, iv, state)\n"
+    "ctr256_decrypt(data, key, iv, state, /)\n"
     "--\n\n"
     "AES-256-CTR Decryption.\n"
     "``iv`` and ``state`` must be writable buffers (e.g. bytearray):\n"
@@ -948,7 +948,7 @@ PyDoc_STRVAR(
 
 PyDoc_STRVAR(
     cbc256_encrypt_docs,
-    "cbc256_encrypt(data, key, iv)\n"
+    "cbc256_encrypt(data, key, iv, /)\n"
     "--\n\n"
     "AES-256-CBC Encryption.\n"
     "``iv`` must be a writable buffer (e.g. bytearray):\n"
@@ -957,7 +957,7 @@ PyDoc_STRVAR(
 
 PyDoc_STRVAR(
     cbc256_decrypt_docs,
-    "cbc256_decrypt(data, key, iv)\n"
+    "cbc256_decrypt(data, key, iv, /)\n"
     "--\n\n"
     "AES-256-CBC Decryption.\n"
     "``iv`` must be a writable buffer (e.g. bytearray):\n"
