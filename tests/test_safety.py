@@ -281,7 +281,11 @@ class TestEdgeLengths(unittest.TestCase):
 
 class TestModuleMetadata(unittest.TestCase):
     def test_version_matches(self):
-        self.assertEqual(tgcrypto.__version__, "1.3.3")
+        # Cross-check the C string against pyproject.toml via dist metadata,
+        # instead of hard-coding a version that must be bumped in lockstep.
+        from importlib.metadata import version
+
+        self.assertEqual(tgcrypto.__version__, version("tgcrypto-c"))
 
     def test_ctr_decrypt_is_own_function(self):
         self.assertEqual(tgcrypto.ctr256_decrypt.__name__, "ctr256_decrypt")
