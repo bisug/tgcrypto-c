@@ -390,15 +390,59 @@ static PyObject *cbc256_decrypt(PyObject *self, PyObject *const *args, Py_ssize_
     return cbc(args, nargs, 0);
 }
 
+static int ensure_context_lock(PyThread_type_lock *lock) {
+    if (*lock == NULL) {
+        *lock = PyThread_allocate_lock();
+        if (*lock == NULL) {
+            PyErr_NoMemory();
+            return -1;
+        }
+    }
+    return 0;
+}
+
+/* Serializes update()/__init__() calls on one context. The lock is created
+ * in tp_new; ensure_context_lock() also covers any allocation path that
+ * bypasses tp_new. The blocking wait must run with the GIL released: a
+ * holder reacquires the GIL to finish its call. */
+static void context_lock_acquire(PyThread_type_lock lock) {
+    if (PyThread_acquire_lock(lock, 0))
+        return;
+
+    Py_BEGIN_ALLOW_THREADS
+        PyThread_acquire_lock(lock, 1);
+    Py_END_ALLOW_THREADS
+}
+
 typedef struct {
     PyObject_HEAD
     tgcrypto_aes_context aes;
     uint8_t iv[16];
     uint8_t state;
+    uint8_t initialized;
+    PyThread_type_lock lock;
 } CTRContextObject;
+
+static PyObject *ctr_context_new(PyTypeObject *type, PyObject *args, PyObject *kwargs) {
+    CTRContextObject *self = (CTRContextObject *) type->tp_alloc(type, 0);
+
+    (void) args;
+    (void) kwargs;
+
+    if (self == NULL)
+        return NULL;
+
+    if (ensure_context_lock(&self->lock) < 0) {
+        Py_DECREF(self);
+        return NULL;
+    }
+
+    return (PyObject *) self;
+}
 
 static int ctr_context_init(CTRContextObject *self, PyObject *args, PyObject *kwargs) {
     Py_buffer key, iv;
+    uint8_t key_copy[32], iv_copy[16];
     int state = 0;
     static char *keywords[] = {"key", "iv", "state", NULL};
 
@@ -427,18 +471,43 @@ static int ctr_context_init(CTRContextObject *self, PyObject *args, PyObject *kw
         return -1;
     }
 
-    tgcrypto_aes_context_init(&self->aes, key.buf, 0);
-    memcpy(self->iv, iv.buf, sizeof(self->iv));
-    self->state = (uint8_t) state;
-
+    /* Copy key/IV before taking the lock: lock waits can run other threads. */
+    memcpy(key_copy, key.buf, sizeof(key_copy));
+    memcpy(iv_copy, iv.buf, sizeof(iv_copy));
     PyBuffer_Release(&key);
     PyBuffer_Release(&iv);
+
+    if (ensure_context_lock(&self->lock) < 0) {
+        tgcrypto_wipe(key_copy, sizeof(key_copy));
+        tgcrypto_wipe(iv_copy, sizeof(iv_copy));
+        return -1;
+    }
+
+    context_lock_acquire(self->lock);
+    self->initialized = 0;
+    tgcrypto_aes_context_wipe(&self->aes);
+    tgcrypto_wipe(self->iv, sizeof(self->iv));
+    tgcrypto_aes_context_init(&self->aes, key_copy, 0);
+    memcpy(self->iv, iv_copy, sizeof(self->iv));
+    self->state = (uint8_t) state;
+    self->initialized = 1;
+    PyThread_release_lock(self->lock);
+
+    tgcrypto_wipe(key_copy, sizeof(key_copy));
+    tgcrypto_wipe(iv_copy, sizeof(iv_copy));
     return 0;
 }
 
 static void ctr_context_dealloc(CTRContextObject *self) {
     tgcrypto_aes_context_wipe(&self->aes);
     tgcrypto_wipe(self->iv, sizeof(self->iv));
+
+    if (self->lock != NULL) {
+        PyThread_type_lock lock = self->lock;
+        self->lock = NULL;
+        PyThread_free_lock(lock);
+    }
+
     Py_TYPE(self)->tp_free((PyObject *) self);
 }
 
@@ -453,6 +522,23 @@ static PyObject *ctr_context_update(CTRContextObject *self, PyObject *const *arg
     if (context_update_args(args[0], 1, &data, &out, &n) < 0)
         return NULL;
 
+    if (self->lock == NULL) {
+        PyBuffer_Release(&data);
+        Py_DECREF(out);
+        PyErr_SetString(PyExc_RuntimeError, "context is not initialized");
+        return NULL;
+    }
+
+    context_lock_acquire(self->lock);
+
+    if (!self->initialized) {
+        PyThread_release_lock(self->lock);
+        PyBuffer_Release(&data);
+        Py_DECREF(out);
+        PyErr_SetString(PyExc_RuntimeError, "context is not initialized");
+        return NULL;
+    }
+
     if (n >= TGCRYPTO_GIL_THRESHOLD) {
         Py_BEGIN_ALLOW_THREADS
             ctr256_ctx(data.buf, (uint8_t *) PyBytes_AS_STRING(out), n,
@@ -463,13 +549,14 @@ static PyObject *ctr_context_update(CTRContextObject *self, PyObject *const *arg
                    &self->aes, self->iv, &self->state);
     }
 
+    PyThread_release_lock(self->lock);
     PyBuffer_Release(&data);
     return out;
 }
 
 static PyMethodDef ctr_context_methods[] = {
     {"update", (PyCFunction) ctr_context_update, METH_FASTCALL,
-     "update(data) -> bytes\n--\n\nEncrypt or decrypt the next data chunk."},
+     "update(data, /) -> bytes\n--\n\nEncrypt or decrypt the next data chunk."},
     {NULL}
 };
 
@@ -481,7 +568,7 @@ static PyTypeObject CTRContextType = {
     .tp_flags = Py_TPFLAGS_DEFAULT,
     .tp_methods = ctr_context_methods,
     .tp_init = (initproc) ctr_context_init,
-    .tp_new = PyType_GenericNew,
+    .tp_new = ctr_context_new,
     .tp_dealloc = (destructor) ctr_context_dealloc,
 };
 
@@ -490,10 +577,30 @@ typedef struct {
     tgcrypto_aes_context aes;
     uint8_t iv[32];
     uint8_t decrypt;
+    uint8_t initialized;
+    PyThread_type_lock lock;
 } IGEContextObject;
+
+static PyObject *ige_context_new(PyTypeObject *type, PyObject *args, PyObject *kwargs) {
+    IGEContextObject *self = (IGEContextObject *) type->tp_alloc(type, 0);
+
+    (void) args;
+    (void) kwargs;
+
+    if (self == NULL)
+        return NULL;
+
+    if (ensure_context_lock(&self->lock) < 0) {
+        Py_DECREF(self);
+        return NULL;
+    }
+
+    return (PyObject *) self;
+}
 
 static int ige_context_init(IGEContextObject *self, PyObject *args, PyObject *kwargs) {
     Py_buffer key, iv;
+    uint8_t key_copy[32], iv_copy[32];
     int decrypt = 0;
     static char *keywords[] = {"key", "iv", "decrypt", NULL};
 
@@ -501,26 +608,56 @@ static int ige_context_init(IGEContextObject *self, PyObject *args, PyObject *kw
                                      keywords, &key, &iv, &decrypt))
         return -1;
 
-    if (key.len != 32 || iv.len != 32) {
+    if (key.len != 32) {
         PyBuffer_Release(&key);
         PyBuffer_Release(&iv);
-        PyErr_SetString(PyExc_ValueError,
-                        "Key and IV sizes must be exactly 32 bytes");
+        PyErr_SetString(PyExc_ValueError, "Key size must be exactly 32 bytes");
         return -1;
     }
 
-    tgcrypto_aes_context_init(&self->aes, key.buf, (uint8_t) decrypt);
-    memcpy(self->iv, iv.buf, sizeof(self->iv));
-    self->decrypt = (uint8_t) decrypt;
+    if (iv.len != 32) {
+        PyBuffer_Release(&key);
+        PyBuffer_Release(&iv);
+        PyErr_SetString(PyExc_ValueError, "IV size must be exactly 32 bytes");
+        return -1;
+    }
 
+    memcpy(key_copy, key.buf, sizeof(key_copy));
+    memcpy(iv_copy, iv.buf, sizeof(iv_copy));
     PyBuffer_Release(&key);
     PyBuffer_Release(&iv);
+
+    if (ensure_context_lock(&self->lock) < 0) {
+        tgcrypto_wipe(key_copy, sizeof(key_copy));
+        tgcrypto_wipe(iv_copy, sizeof(iv_copy));
+        return -1;
+    }
+
+    context_lock_acquire(self->lock);
+    self->initialized = 0;
+    tgcrypto_aes_context_wipe(&self->aes);
+    tgcrypto_wipe(self->iv, sizeof(self->iv));
+    tgcrypto_aes_context_init(&self->aes, key_copy, (uint8_t) decrypt);
+    memcpy(self->iv, iv_copy, sizeof(self->iv));
+    self->decrypt = (uint8_t) decrypt;
+    self->initialized = 1;
+    PyThread_release_lock(self->lock);
+
+    tgcrypto_wipe(key_copy, sizeof(key_copy));
+    tgcrypto_wipe(iv_copy, sizeof(iv_copy));
     return 0;
 }
 
 static void ige_context_dealloc(IGEContextObject *self) {
     tgcrypto_aes_context_wipe(&self->aes);
     tgcrypto_wipe(self->iv, sizeof(self->iv));
+
+    if (self->lock != NULL) {
+        PyThread_type_lock lock = self->lock;
+        self->lock = NULL;
+        PyThread_free_lock(lock);
+    }
+
     Py_TYPE(self)->tp_free((PyObject *) self);
 }
 
@@ -535,6 +672,23 @@ static PyObject *ige_context_update(IGEContextObject *self, PyObject *const *arg
     if (context_update_args(args[0], AES_BLOCK_SIZE, &data, &out, &n) < 0)
         return NULL;
 
+    if (self->lock == NULL) {
+        PyBuffer_Release(&data);
+        Py_DECREF(out);
+        PyErr_SetString(PyExc_RuntimeError, "context is not initialized");
+        return NULL;
+    }
+
+    context_lock_acquire(self->lock);
+
+    if (!self->initialized) {
+        PyThread_release_lock(self->lock);
+        PyBuffer_Release(&data);
+        Py_DECREF(out);
+        PyErr_SetString(PyExc_RuntimeError, "context is not initialized");
+        return NULL;
+    }
+
     if (n >= TGCRYPTO_GIL_THRESHOLD) {
         Py_BEGIN_ALLOW_THREADS
             ige256_ctx(data.buf, (uint8_t *) PyBytes_AS_STRING(out), n,
@@ -545,13 +699,14 @@ static PyObject *ige_context_update(IGEContextObject *self, PyObject *const *arg
                    &self->aes, self->iv, (uint8_t) !self->decrypt);
     }
 
+    PyThread_release_lock(self->lock);
     PyBuffer_Release(&data);
     return out;
 }
 
 static PyMethodDef ige_context_methods[] = {
     {"update", (PyCFunction) ige_context_update, METH_FASTCALL,
-     "update(data) -> bytes\n--\n\nEncrypt or decrypt the next block-aligned data chunk."},
+     "update(data, /) -> bytes\n--\n\nEncrypt or decrypt the next block-aligned data chunk."},
     {NULL}
 };
 
@@ -563,7 +718,7 @@ static PyTypeObject IGEContextType = {
     .tp_flags = Py_TPFLAGS_DEFAULT,
     .tp_methods = ige_context_methods,
     .tp_init = (initproc) ige_context_init,
-    .tp_new = PyType_GenericNew,
+    .tp_new = ige_context_new,
     .tp_dealloc = (destructor) ige_context_dealloc,
 };
 
@@ -572,10 +727,30 @@ typedef struct {
     tgcrypto_aes_context aes;
     uint8_t iv[16];
     uint8_t decrypt;
+    uint8_t initialized;
+    PyThread_type_lock lock;
 } CBCContextObject;
+
+static PyObject *cbc_context_new(PyTypeObject *type, PyObject *args, PyObject *kwargs) {
+    CBCContextObject *self = (CBCContextObject *) type->tp_alloc(type, 0);
+
+    (void) args;
+    (void) kwargs;
+
+    if (self == NULL)
+        return NULL;
+
+    if (ensure_context_lock(&self->lock) < 0) {
+        Py_DECREF(self);
+        return NULL;
+    }
+
+    return (PyObject *) self;
+}
 
 static int cbc_context_init(CBCContextObject *self, PyObject *args, PyObject *kwargs) {
     Py_buffer key, iv;
+    uint8_t key_copy[32], iv_copy[16];
     int decrypt = 0;
     static char *keywords[] = {"key", "iv", "decrypt", NULL};
 
@@ -583,26 +758,56 @@ static int cbc_context_init(CBCContextObject *self, PyObject *args, PyObject *kw
                                      keywords, &key, &iv, &decrypt))
         return -1;
 
-    if (key.len != 32 || iv.len != 16) {
+    if (key.len != 32) {
         PyBuffer_Release(&key);
         PyBuffer_Release(&iv);
-        PyErr_SetString(PyExc_ValueError,
-                        "Key must be 32 bytes and IV must be 16 bytes");
+        PyErr_SetString(PyExc_ValueError, "Key size must be exactly 32 bytes");
         return -1;
     }
 
-    tgcrypto_aes_context_init(&self->aes, key.buf, (uint8_t) decrypt);
-    memcpy(self->iv, iv.buf, sizeof(self->iv));
-    self->decrypt = (uint8_t) decrypt;
+    if (iv.len != 16) {
+        PyBuffer_Release(&key);
+        PyBuffer_Release(&iv);
+        PyErr_SetString(PyExc_ValueError, "IV size must be exactly 16 bytes");
+        return -1;
+    }
 
+    memcpy(key_copy, key.buf, sizeof(key_copy));
+    memcpy(iv_copy, iv.buf, sizeof(iv_copy));
     PyBuffer_Release(&key);
     PyBuffer_Release(&iv);
+
+    if (ensure_context_lock(&self->lock) < 0) {
+        tgcrypto_wipe(key_copy, sizeof(key_copy));
+        tgcrypto_wipe(iv_copy, sizeof(iv_copy));
+        return -1;
+    }
+
+    context_lock_acquire(self->lock);
+    self->initialized = 0;
+    tgcrypto_aes_context_wipe(&self->aes);
+    tgcrypto_wipe(self->iv, sizeof(self->iv));
+    tgcrypto_aes_context_init(&self->aes, key_copy, (uint8_t) decrypt);
+    memcpy(self->iv, iv_copy, sizeof(self->iv));
+    self->decrypt = (uint8_t) decrypt;
+    self->initialized = 1;
+    PyThread_release_lock(self->lock);
+
+    tgcrypto_wipe(key_copy, sizeof(key_copy));
+    tgcrypto_wipe(iv_copy, sizeof(iv_copy));
     return 0;
 }
 
 static void cbc_context_dealloc(CBCContextObject *self) {
     tgcrypto_aes_context_wipe(&self->aes);
     tgcrypto_wipe(self->iv, sizeof(self->iv));
+
+    if (self->lock != NULL) {
+        PyThread_type_lock lock = self->lock;
+        self->lock = NULL;
+        PyThread_free_lock(lock);
+    }
+
     Py_TYPE(self)->tp_free((PyObject *) self);
 }
 
@@ -617,6 +822,23 @@ static PyObject *cbc_context_update(CBCContextObject *self, PyObject *const *arg
     if (context_update_args(args[0], AES_BLOCK_SIZE, &data, &out, &n) < 0)
         return NULL;
 
+    if (self->lock == NULL) {
+        PyBuffer_Release(&data);
+        Py_DECREF(out);
+        PyErr_SetString(PyExc_RuntimeError, "context is not initialized");
+        return NULL;
+    }
+
+    context_lock_acquire(self->lock);
+
+    if (!self->initialized) {
+        PyThread_release_lock(self->lock);
+        PyBuffer_Release(&data);
+        Py_DECREF(out);
+        PyErr_SetString(PyExc_RuntimeError, "context is not initialized");
+        return NULL;
+    }
+
     if (n >= TGCRYPTO_GIL_THRESHOLD) {
         Py_BEGIN_ALLOW_THREADS
             cbc256_ctx(data.buf, (uint8_t *) PyBytes_AS_STRING(out), n,
@@ -627,13 +849,14 @@ static PyObject *cbc_context_update(CBCContextObject *self, PyObject *const *arg
                    &self->aes, self->iv, (uint8_t) !self->decrypt);
     }
 
+    PyThread_release_lock(self->lock);
     PyBuffer_Release(&data);
     return out;
 }
 
 static PyMethodDef cbc_context_methods[] = {
     {"update", (PyCFunction) cbc_context_update, METH_FASTCALL,
-     "update(data) -> bytes\n--\n\nEncrypt or decrypt the next block-aligned data chunk."},
+     "update(data, /) -> bytes\n--\n\nEncrypt or decrypt the next block-aligned data chunk."},
     {NULL}
 };
 
@@ -645,27 +868,27 @@ static PyTypeObject CBCContextType = {
     .tp_flags = Py_TPFLAGS_DEFAULT,
     .tp_methods = cbc_context_methods,
     .tp_init = (initproc) cbc_context_init,
-    .tp_new = PyType_GenericNew,
+    .tp_new = cbc_context_new,
     .tp_dealloc = (destructor) cbc_context_dealloc,
 };
 
 PyDoc_STRVAR(
     ige256_encrypt_docs,
-    "ige256_encrypt(data, key, iv)\n"
+    "ige256_encrypt(data, key, iv, /)\n"
     "--\n\n"
     "AES-256-IGE Encryption"
 );
 
 PyDoc_STRVAR(
     ige256_decrypt_docs,
-    "ige256_decrypt(data, key, iv)\n"
+    "ige256_decrypt(data, key, iv, /)\n"
     "--\n\n"
     "AES-256-IGE Decryption"
 );
 
 PyDoc_STRVAR(
     ctr256_encrypt_docs,
-    "ctr256_encrypt(data, key, iv, state)\n"
+    "ctr256_encrypt(data, key, iv, state, /)\n"
     "--\n\n"
     "AES-256-CTR Encryption.\n"
     "``iv`` and ``state`` must be writable buffers (e.g. bytearray):\n"
