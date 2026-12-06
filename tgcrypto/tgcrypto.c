@@ -288,10 +288,8 @@ static PyObject *ctr(PyObject *const *args, Py_ssize_t nargs) {
         return NULL;
     }
 
-    /* Expand the key and copy IV/state before releasing the GIL, so a
-     * concurrent mutation of the caller's buffers cannot affect them, and
-     * so an IV overlapping the data cannot corrupt later input reads.
-     * Results are written back after the call. */
+    /* Snapshot key/IV/state under the GIL: concurrent writes and IV/data
+     * aliasing must not affect the GIL-free call. Write results back after. */
     {
         tgcrypto_aes_context context;
         uint8_t iv_copy[16];
@@ -396,9 +394,7 @@ static PyObject *cbc(PyObject *const *args, Py_ssize_t nargs, uint8_t encrypt) {
         return NULL;
     }
 
-    /* Expand the key and copy the IV before releasing the GIL, so a
-     * concurrent mutation of the caller's buffers cannot affect them.
-     * The final IV is written back after the call. */
+    /* Snapshot key/IV under the GIL (see ctr256_encrypt); write final IV back. */
     {
         tgcrypto_aes_context context;
         uint8_t iv_copy[16];
@@ -443,10 +439,8 @@ static int ensure_context_lock(PyThread_type_lock *lock) {
     return 0;
 }
 
-/* Serializes update()/__init__() calls on one context. The lock is created
- * in tp_new; ensure_context_lock() also covers any allocation path that
- * bypasses tp_new. The blocking wait must run with the GIL released: a
- * holder reacquires the GIL to finish its call. */
+/* Serializes update()/__init__() on one context (lock created in tp_new).
+ * Blocking wait runs with GIL released: holder reacquires GIL to finish. */
 static void context_lock_acquire(PyThread_type_lock lock) {
     if (PyThread_acquire_lock(lock, 0))
         return;

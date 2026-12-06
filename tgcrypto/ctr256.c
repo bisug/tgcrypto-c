@@ -26,9 +26,7 @@ void ctr256_ctx(const uint8_t in[], uint8_t out[], uint32_t length,
     uint8_t chunk[AES_BLOCK_SIZE];
     uint32_t i, k;
 
-    /* The AES-NI path reads the input directly and builds its round keys with
-     * AES instructions; the software path below copies in -> out first and
-     * needs the table-based expanded key. */
+    /* AES-NI reads in directly; the software path below copies in -> out. */
 #if TGCRYPTO_AESNI
     if (context->use_aesni) {
         __m128i ks0, ks1, ks2, ks3, c0, c1, c2, c3, x;
@@ -216,13 +214,4 @@ void ctr256_ctx(const uint8_t in[], uint8_t out[], uint32_t length,
     }
 
     tgcrypto_wipe(chunk, sizeof(chunk));
-}
-
-void ctr256(const uint8_t in[], uint8_t out[], uint32_t length,
-            const uint8_t key[32], uint8_t iv[16], uint8_t *state) {
-    tgcrypto_aes_context context;
-
-    tgcrypto_aes_context_init(&context, key, 0);
-    ctr256_ctx(in, out, length, &context, iv, state);
-    tgcrypto_aes_context_wipe(&context);
 }

@@ -26,9 +26,7 @@ void cbc256_ctx(const uint8_t in[], uint8_t out[], uint32_t length,
     uint8_t nextIv[AES_BLOCK_SIZE];
     uint32_t i, j;
 
-    /* The AES-NI path reads the input directly and builds its round keys with
-     * AES instructions; the software path below copies in -> out first and
-     * needs the table-based expanded key. */
+    /* AES-NI reads in directly; the software path below copies in -> out. */
 #if TGCRYPTO_AESNI
     if (context->use_aesni) {
         __m128i roundKeys[15];
@@ -67,9 +65,7 @@ void cbc256_ctx(const uint8_t in[], uint8_t out[], uint32_t length,
     }
 #endif
 
-    /* The software path operates in place on out, so the input has to be
-     * copied first. The AES-NI path above reads in directly and returns
-     * before reaching this point, so it never pays for this copy. */
+    /* Software path works in place on out, so copy in -> out first. */
     memcpy(out, in, length);
 
     if (encrypt) {
@@ -93,13 +89,4 @@ void cbc256_ctx(const uint8_t in[], uint8_t out[], uint32_t length,
     }
 
     tgcrypto_wipe(nextIv, sizeof(nextIv));
-}
-
-void cbc256(const uint8_t in[], uint8_t out[], uint32_t length,
-            const uint8_t key[32], uint8_t iv[16], uint8_t encrypt) {
-    tgcrypto_aes_context context;
-
-    tgcrypto_aes_context_init(&context, key, (uint8_t) (encrypt ? 0 : 1));
-    cbc256_ctx(in, out, length, &context, iv, encrypt);
-    tgcrypto_aes_context_wipe(&context);
 }

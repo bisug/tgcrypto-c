@@ -108,15 +108,3 @@ void ige256_ctx(const uint8_t in[], uint8_t out[], uint32_t length,
     tgcrypto_wipe(chunk, sizeof(chunk));
     tgcrypto_wipe(buffer, sizeof(buffer));
 }
-
-void ige256(const uint8_t in[], uint8_t out[], uint32_t length,
-            const uint8_t key[32], const uint8_t iv[32], uint8_t encrypt) {
-    tgcrypto_aes_context context;
-    uint8_t contextIv[32];
-
-    tgcrypto_aes_context_init(&context, key, (uint8_t) (encrypt ? 0 : 1));
-    memcpy(contextIv, iv, sizeof(contextIv));
-    ige256_ctx(in, out, length, &context, contextIv, encrypt);
-    tgcrypto_wipe(contextIv, sizeof(contextIv));
-    tgcrypto_aes_context_wipe(&context);
-}

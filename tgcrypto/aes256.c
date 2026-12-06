@@ -363,7 +363,7 @@ static const uint32_t RCON[10] = {
     0x20000000, 0x40000000, 0x80000000, 0x1b000000, 0x36000000
 };
 
-uint32_t sub_word(uint32_t word) {
+static uint32_t sub_word(uint32_t word) {
     /* The shifts are performed on unsigned values: shifting a promoted int
      * that overflows the sign bit (e.g. 0xA4 << 24) is undefined behaviour. */
     return (
