@@ -91,17 +91,19 @@ static int tgcrypto_aesneon_available(void) {
 #endif
 }
 
+/* AESE(s, k) = ShiftRows(SubBytes(s XOR k)); AESMC is a separate MixColumns
+ * pass, unlike AESENC which bundles all of both. Rounds 0-12 are AESE+AESMC
+ * pairs; the final round is AESE with roundKeys[13] and then XOR roundKeys[14]
+ * (there is no AESENCLAST analogue). */
 static TGCRYPTO_NEON_TARGET uint8x16_t tgcrypto_aesneon_encrypt_block(uint8x16_t block, const uint8x16_t roundKeys[15]) {
     int i;
 
-    block = veorq_u8(block, roundKeys[0]);
+    for (i = 0; i < 13; ++i)
+        block = vaesmcq_u8(vaeseq_u8(block, roundKeys[i]));
 
-    for (i = 1; i < 14; ++i)
-        block = vaeseq_u8(block, roundKeys[i]);
+    block = vaeseq_u8(block, roundKeys[13]);
 
-    /* No last-round intrinsic in portable NEON headers: undo the final
-     * MixColumns with AESIMC to get the AESEQ result. */
-    return vaesimcq_u8(vaeseq_u8(block, roundKeys[14]));
+    return veorq_u8(block, roundKeys[14]);
 }
 
 /* Encrypt four independent blocks with rounds interleaved so AESE latency
@@ -112,22 +114,24 @@ static TGCRYPTO_NEON_TARGET void tgcrypto_aesneon_encrypt_4blocks(
     const uint8x16_t roundKeys[15],
     uint8x16_t *ks0, uint8x16_t *ks1, uint8x16_t *ks2, uint8x16_t *ks3) {
     int r;
-    uint8x16_t b0 = veorq_u8(c0, roundKeys[0]);
-    uint8x16_t b1 = veorq_u8(c1, roundKeys[0]);
-    uint8x16_t b2 = veorq_u8(c2, roundKeys[0]);
-    uint8x16_t b3 = veorq_u8(c3, roundKeys[0]);
+    uint8x16_t b0 = c0;
+    uint8x16_t b1 = c1;
+    uint8x16_t b2 = c2;
+    uint8x16_t b3 = c3;
 
-    for (r = 1; r < 14; ++r) {
-        b0 = vaeseq_u8(b0, roundKeys[r]);
-        b1 = vaeseq_u8(b1, roundKeys[r]);
-        b2 = vaeseq_u8(b2, roundKeys[r]);
-        b3 = vaeseq_u8(b3, roundKeys[r]);
+    for (r = 0; r < 13; ++r) {
+        uint8x16_t rk = roundKeys[r];
+
+        b0 = vaesmcq_u8(vaeseq_u8(b0, rk));
+        b1 = vaesmcq_u8(vaeseq_u8(b1, rk));
+        b2 = vaesmcq_u8(vaeseq_u8(b2, rk));
+        b3 = vaesmcq_u8(vaeseq_u8(b3, rk));
     }
 
-    *ks0 = vaesimcq_u8(vaeseq_u8(b0, roundKeys[14]));
-    *ks1 = vaesimcq_u8(vaeseq_u8(b1, roundKeys[14]));
-    *ks2 = vaesimcq_u8(vaeseq_u8(b2, roundKeys[14]));
-    *ks3 = vaesimcq_u8(vaeseq_u8(b3, roundKeys[14]));
+    *ks0 = veorq_u8(vaeseq_u8(b0, roundKeys[13]), roundKeys[14]);
+    *ks1 = veorq_u8(vaeseq_u8(b1, roundKeys[13]), roundKeys[14]);
+    *ks2 = veorq_u8(vaeseq_u8(b2, roundKeys[13]), roundKeys[14]);
+    *ks3 = veorq_u8(vaeseq_u8(b3, roundKeys[13]), roundKeys[14]);
 }
 
 /* Eight independent blocks at once, to fill the AES pipeline on CPUs that
@@ -139,35 +143,36 @@ static TGCRYPTO_NEON_TARGET void tgcrypto_aesneon_encrypt_8blocks(
     uint8x16_t *ks0, uint8x16_t *ks1, uint8x16_t *ks2, uint8x16_t *ks3,
     uint8x16_t *ks4, uint8x16_t *ks5, uint8x16_t *ks6, uint8x16_t *ks7) {
     int r;
-    uint8x16_t b0 = veorq_u8(c0, roundKeys[0]);
-    uint8x16_t b1 = veorq_u8(c1, roundKeys[0]);
-    uint8x16_t b2 = veorq_u8(c2, roundKeys[0]);
-    uint8x16_t b3 = veorq_u8(c3, roundKeys[0]);
-    uint8x16_t b4 = veorq_u8(c4, roundKeys[0]);
-    uint8x16_t b5 = veorq_u8(c5, roundKeys[0]);
-    uint8x16_t b6 = veorq_u8(c6, roundKeys[0]);
-    uint8x16_t b7 = veorq_u8(c7, roundKeys[0]);
+    uint8x16_t b0 = c0;
+    uint8x16_t b1 = c1;
+    uint8x16_t b2 = c2;
+    uint8x16_t b3 = c3;
+    uint8x16_t b4 = c4;
+    uint8x16_t b5 = c5;
+    uint8x16_t b6 = c6;
+    uint8x16_t b7 = c7;
 
-    for (r = 1; r < 14; ++r) {
+    for (r = 0; r < 13; ++r) {
         uint8x16_t rk = roundKeys[r];
-        b0 = vaeseq_u8(b0, rk);
-        b1 = vaeseq_u8(b1, rk);
-        b2 = vaeseq_u8(b2, rk);
-        b3 = vaeseq_u8(b3, rk);
-        b4 = vaeseq_u8(b4, rk);
-        b5 = vaeseq_u8(b5, rk);
-        b6 = vaeseq_u8(b6, rk);
-        b7 = vaeseq_u8(b7, rk);
+
+        b0 = vaesmcq_u8(vaeseq_u8(b0, rk));
+        b1 = vaesmcq_u8(vaeseq_u8(b1, rk));
+        b2 = vaesmcq_u8(vaeseq_u8(b2, rk));
+        b3 = vaesmcq_u8(vaeseq_u8(b3, rk));
+        b4 = vaesmcq_u8(vaeseq_u8(b4, rk));
+        b5 = vaesmcq_u8(vaeseq_u8(b5, rk));
+        b6 = vaesmcq_u8(vaeseq_u8(b6, rk));
+        b7 = vaesmcq_u8(vaeseq_u8(b7, rk));
     }
 
-    *ks0 = vaesimcq_u8(vaeseq_u8(b0, roundKeys[14]));
-    *ks1 = vaesimcq_u8(vaeseq_u8(b1, roundKeys[14]));
-    *ks2 = vaesimcq_u8(vaeseq_u8(b2, roundKeys[14]));
-    *ks3 = vaesimcq_u8(vaeseq_u8(b3, roundKeys[14]));
-    *ks4 = vaesimcq_u8(vaeseq_u8(b4, roundKeys[14]));
-    *ks5 = vaesimcq_u8(vaeseq_u8(b5, roundKeys[14]));
-    *ks6 = vaesimcq_u8(vaeseq_u8(b6, roundKeys[14]));
-    *ks7 = vaesimcq_u8(vaeseq_u8(b7, roundKeys[14]));
+    *ks0 = veorq_u8(vaeseq_u8(b0, roundKeys[13]), roundKeys[14]);
+    *ks1 = veorq_u8(vaeseq_u8(b1, roundKeys[13]), roundKeys[14]);
+    *ks2 = veorq_u8(vaeseq_u8(b2, roundKeys[13]), roundKeys[14]);
+    *ks3 = veorq_u8(vaeseq_u8(b3, roundKeys[13]), roundKeys[14]);
+    *ks4 = veorq_u8(vaeseq_u8(b4, roundKeys[13]), roundKeys[14]);
+    *ks5 = veorq_u8(vaeseq_u8(b5, roundKeys[13]), roundKeys[14]);
+    *ks6 = veorq_u8(vaeseq_u8(b6, roundKeys[13]), roundKeys[14]);
+    *ks7 = veorq_u8(vaeseq_u8(b7, roundKeys[13]), roundKeys[14]);
 }
 
 /*
@@ -188,16 +193,18 @@ static void tgcrypto_aesneon_load_keys(const uint8_t roundKeyBytes[240],
         roundKeys[i] = vld1q_u8(&roundKeyBytes[16 * i]);
 }
 
+/* Mirror of encrypt_block with AESD/AESIMC. roundKeys[] here are the
+ * decrypt schedule from tgcrypto_aesneon_expand_key (dec[0] = K14,
+ * dec[14] = K0, middle keys InvMix-transformed). */
 static TGCRYPTO_NEON_TARGET uint8x16_t tgcrypto_aesneon_decrypt_block(uint8x16_t block, const uint8x16_t roundKeys[15]) {
     int i;
 
-    block = veorq_u8(block, roundKeys[0]);
+    for (i = 0; i < 13; ++i)
+        block = vaesimcq_u8(vaesdq_u8(block, roundKeys[i]));
 
-    for (i = 1; i < 14; ++i)
-        block = vaesdq_u8(block, roundKeys[i]);
+    block = vaesdq_u8(block, roundKeys[13]);
 
-    /* As above: undo the final InvMixColumns with AESMC (AESDQ result). */
-    return vaesmcq_u8(vaesdq_u8(block, roundKeys[14]));
+    return veorq_u8(block, roundKeys[14]);
 }
 
 /*
