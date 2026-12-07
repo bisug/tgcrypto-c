@@ -30,46 +30,46 @@ void ige256_ctx(const uint8_t in[], uint8_t out[], uint32_t length,
     memcpy(encrypt ? iv1 : iv2, (uint8_t *) iv, AES_BLOCK_SIZE);
     memcpy(encrypt ? iv2 : iv1, (uint8_t *) iv + AES_BLOCK_SIZE, AES_BLOCK_SIZE);
 
-#if TGCRYPTO_AESNI
-    if (context->use_aesni) {
-        __m128i roundKeys[15];
-        __m128i x, iv1m, iv2m, t;
+#if TGCRYPTO_HARDWARE_AES
+    if (context->use_hw) {
+        tgcrypto_hw_vec roundKeys[15];
+        tgcrypto_hw_vec x, iv1m, iv2m, t;
 
         /* Round keys are kept as bytes in the context (see aes_context.h) and
          * copied into this naturally aligned local array before use. */
-        tgcrypto_aesni_load_keys((const uint8_t *) context->expandedKey, roundKeys);
+        tgcrypto_hw_load_keys((const uint8_t *) context->expandedKey, roundKeys);
 
-        iv1m = _mm_loadu_si128((const __m128i *) iv1);
-        iv2m = _mm_loadu_si128((const __m128i *) iv2);
+        iv1m = tgcrypto_hw_load(iv1);
+        iv2m = tgcrypto_hw_load(iv2);
 
         if (encrypt) {
             for (i = 0; i < length; i += AES_BLOCK_SIZE) {
-                x = _mm_loadu_si128((const __m128i *) &in[i]);
-                t = _mm_xor_si128(x, iv1m);
-                t = tgcrypto_aesni_encrypt_block(t, roundKeys);
-                t = _mm_xor_si128(t, iv2m);
-                _mm_storeu_si128((__m128i *) &out[i], t);
+                x = tgcrypto_hw_load(&in[i]);
+                t = tgcrypto_hw_xor(x, iv1m);
+                t = tgcrypto_hw_encrypt_block(t, roundKeys);
+                t = tgcrypto_hw_xor(t, iv2m);
+                tgcrypto_hw_store(&out[i], t);
                 iv1m = t;
                 iv2m = x;
             }
         } else {
             for (i = 0; i < length; i += AES_BLOCK_SIZE) {
-                x = _mm_loadu_si128((const __m128i *) &in[i]);
-                t = _mm_xor_si128(x, iv1m);
-                t = tgcrypto_aesni_decrypt_block(t, roundKeys);
-                t = _mm_xor_si128(t, iv2m);
-                _mm_storeu_si128((__m128i *) &out[i], t);
+                x = tgcrypto_hw_load(&in[i]);
+                t = tgcrypto_hw_xor(x, iv1m);
+                t = tgcrypto_hw_decrypt_block(t, roundKeys);
+                t = tgcrypto_hw_xor(t, iv2m);
+                tgcrypto_hw_store(&out[i], t);
                 iv1m = t;
                 iv2m = x;
             }
         }
 
         if (encrypt) {
-            _mm_storeu_si128((__m128i *) iv, iv1m);
-            _mm_storeu_si128((__m128i *) (iv + AES_BLOCK_SIZE), iv2m);
+            tgcrypto_hw_store(iv, iv1m);
+            tgcrypto_hw_store((iv + AES_BLOCK_SIZE), iv2m);
         } else {
-            _mm_storeu_si128((__m128i *) iv, iv2m);
-            _mm_storeu_si128((__m128i *) (iv + AES_BLOCK_SIZE), iv1m);
+            tgcrypto_hw_store(iv, iv2m);
+            tgcrypto_hw_store((iv + AES_BLOCK_SIZE), iv1m);
         }
 
         tgcrypto_wipe(iv1, sizeof(iv1));

@@ -120,6 +120,46 @@ jobs:
       - name: Run tests
         run: python -m pytest
 
+  test-software-neon:
+    name: Test software fallback (no NEON, ARM64)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install dependencies
+        run: python -m pip install setuptools pytest pycryptodome cryptography
+
+      - name: Build and install extension without NEON
+        env:
+          CFLAGS: "-DTGCRYPTO_NO_NEON -O2"
+        run: python -m pip install --no-cache-dir --no-build-isolation .
+
+      - name: Verify fallback really has no NEON AES instructions
+        run: |
+          python - <<'PY'
+          import glob
+          import subprocess
+          import sysconfig
+
+          ext = glob.glob(sysconfig.get_paths()["purelib"] + "/tgcrypto*.so")[0]
+          dis = subprocess.run(["objdump", "-d", ext], capture_output=True, text=True, check=True).stdout
+          assert "aese" not in dis, "software build unexpectedly contains NEON AES instructions"
+          print("software fallback verified:", ext)
+          PY
+
+      - name: Run tests
+        run: python -m pytest
+
   sdist:
     name: Build source distribution
     # Release-only: everyday pushes/PRs get compile+test signal from the

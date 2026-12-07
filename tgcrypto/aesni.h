@@ -246,6 +246,21 @@ static TGCRYPTO_AESNI_TARGET void tgcrypto_aesni_expand_key(const uint8_t key[32
     tgcrypto_wipe(rk, sizeof(rk));
 }
 
+/* Backend-neutral block type and helpers for the mode files. */
+typedef __m128i tgcrypto_hw_vec;
+
+static inline tgcrypto_hw_vec tgcrypto_hw_load(const uint8_t *p) {
+    return _mm_loadu_si128((const __m128i *) p);
+}
+
+static inline void tgcrypto_hw_store(uint8_t *p, tgcrypto_hw_vec v) {
+    _mm_storeu_si128((__m128i *) p, v);
+}
+
+static inline tgcrypto_hw_vec tgcrypto_hw_xor(tgcrypto_hw_vec a, tgcrypto_hw_vec b) {
+    return _mm_xor_si128(a, b);
+}
+
 #endif  // TGCRYPTO_AESNI
 
 #endif  // TGCRYPTO_AESNI_H

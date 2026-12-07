@@ -2,8 +2,8 @@
 
 TgCrypto-C is a drop-in replacement for `tgcrypto`
 ([pyrogram/tgcrypto](https://github.com/pyrogram/tgcrypto)). It is a C Python
-extension for the AES-256 modes used by Telegram clients, with optional AES-NI
-acceleration and reusable streaming contexts.
+extension for the AES-256 modes used by Telegram clients, with optional hardware
+AES acceleration (AES-NI / NEON) and reusable streaming contexts.
 
 - **Package name:** `tgcrypto-c` on [PyPI](https://pypi.org/project/tgcrypto-c/)
 - **Import name:** `tgcrypto` (unchanged, so existing code keeps working)
@@ -71,10 +71,11 @@ $ pip install -U git+https://github.com/bisug/tgcrypto-c
 
 ## Performance
 
-On x86/x86-64 CPUs with AES-NI support, the library automatically uses
-hardware-accelerated AES instructions, detected at runtime. On every other
-platform (or CPU without AES-NI) it falls back to the portable software
-implementation. Both paths produce bit-for-bit identical output.
+On x86/x86-64 CPUs with AES-NI support, and on ARM64 CPUs with the NEON
+Crypto Extension, the library automatically uses hardware-accelerated AES
+instructions, detected at runtime. On every other platform (or CPU without
+hardware AES) it falls back to the portable software implementation. Both
+paths produce bit-for-bit identical output.
 
 Large mode calls (8 KiB or more) release the GIL, so Python threads run AES
 concurrently and throughput scales with cores. Benchmarks (one-shot vs
@@ -86,7 +87,8 @@ $ python benchmarks/bench.py --bench compare
 $ python benchmarks/bench.py --bench threads
 ```
 
-To build without the hardware acceleration path, define `TGCRYPTO_NO_AESNI`.
+To build without the hardware acceleration path, define `TGCRYPTO_NO_AESNI`
+(x86) or `TGCRYPTO_NO_NEON` (ARM64).
 Note that setting `CFLAGS` replaces the compiler's default flags, so keep `-O2`:
 
 ``` bash
@@ -347,9 +349,9 @@ Open an issue at
   Do not treat it as a certified cryptographic module.
 - AES-NI is detected at runtime and preferred. It uses constant-time AES
   instructions.
-- The portable fallback (non-x86, or built with `TGCRYPTO_NO_AESNI`) is a
-  table-based implementation and is not hardened against cache-timing side
-  channels.
+- The portable fallback (no hardware AES, or built with
+  `TGCRYPTO_NO_AESNI`/`TGCRYPTO_NO_NEON`) is a table-based implementation and
+  is not hardened against cache-timing side channels.
 - `ige256_decrypt` does not verify the MTProto `msg_key`. Callers must, as
   described in [MTProto 2.0 boundary](#mtproto-20-boundary).
 
