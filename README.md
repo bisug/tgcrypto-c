@@ -375,6 +375,14 @@ Open an issue at
 
 ## Changelog
 
+### 1.3.5
+
+* Add ARM64 NEON hardware AES (runtime-detected, `TGCRYPTO_NO_NEON` to disable), with the software fallback tested in CI on `ubuntu-24.04-arm`. Fixes the NEON round structure (AESE/AESMC pairs, final-round XOR) found in pre-release testing.
+* Accept payloads over 4 GiB in single calls: mode lengths and loop counters are now `size_t`; the former `UINT32_MAX` caps are gone. Output below 4 GiB is bit-identical.
+* Snapshot writable input data before releasing the GIL (capped at 64 MiB), so a concurrent mutation from another thread cannot corrupt large-call results; the snapshot covers one-shot calls and context `update()`.
+* Add `hardware_aes_available()` and context `__repr__` (mode and initialized state only, never key material). Contexts remain non-picklable.
+* CI: ASan/UBSan jobs (x86_64 and ARM64), exhaustive chunk-split property tests, Windows ARM64 build-and-test job on every push, gate PyPI publish on all test jobs, and ship `win_arm64` wheels.
+
 ### 1.3.4
 
 * Serialize concurrent `update()` calls on one context with an internal lock; output is now a valid sequential interleaving under races.
