@@ -41,6 +41,12 @@
  * threads benefit from running concurrently. */
 #define TGCRYPTO_GIL_THRESHOLD 8192
 
+/* shortcut: writable-input snapshots are capped at 64 MiB so peak memory
+ * stays bounded on huge calls; larger inputs fall back to reading the live
+ * buffer (caller must not mutate during the call). Raise or remove the cap
+ * when internal chunked processing replaces the whole-buffer copy. */
+#define TGCRYPTO_SNAPSHOT_MAX (64u * 1024u * 1024u)
+
 static void release3(Py_buffer *a, Py_buffer *b, Py_buffer *c) {
     PyBuffer_Release(a);
     PyBuffer_Release(b);
@@ -110,7 +116,7 @@ static int context_update_args(PyObject *arg, unsigned block_align,
 static uint8_t *snapshot_input(Py_buffer *data, size_t n) {
     uint8_t *copy;
 
-    if (n < TGCRYPTO_GIL_THRESHOLD || data->readonly)
+    if (n < TGCRYPTO_GIL_THRESHOLD || n > TGCRYPTO_SNAPSHOT_MAX || data->readonly)
         return NULL;
 
     copy = PyMem_Malloc(n);
