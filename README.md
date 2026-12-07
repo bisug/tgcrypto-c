@@ -10,7 +10,7 @@ AES acceleration (AES-NI / NEON) and reusable streaming contexts.
 - **Use with:** [Pyrogram](https://github.com/pyrogram/pyrogram) and
   [Kurigram](https://kurigram.icu/)
 - **Python:** 3.9–3.15
-- **Platforms:** Linux (x86_64, ARM64), macOS (Intel, Apple Silicon), Windows (AMD64, x86)
+- **Platforms:** Linux (x86_64, ARM64), macOS (Intel, Apple Silicon), Windows (AMD64, x86, ARM64)
 
 It implements the cryptographic algorithms Telegram requires:
 
@@ -145,8 +145,11 @@ class CBCContext:
 > (`bytearray`/`memoryview`). Immutable `bytes` there raises `BufferError`
 > instead of corrupting memory. Don't share one `iv`/`state` across threads,
 > and don't mutate `data` while a call is running. One-shot calls snapshot
-> the key and IV before releasing the GIL; the input buffer itself is read
-> in place during the call.
+> the key and IV before releasing the GIL. Writable input of 8 KiB or more
+> is also snapshotted before the GIL-free work, up to 64 MiB; larger inputs
+> are read in place. On free-threaded Python the snapshot copy itself can
+> race with a mutating thread, so still do not mutate buffers during calls
+> there. Read-only input is always read in place.
 
 `CTRContext.update()` is equivalent to repeated `ctr256_encrypt()` calls and
 retains the counter internally. It can also decrypt, because CTR encryption
@@ -307,8 +310,8 @@ build from source and are tested in CI.
 
 ### Which platforms have prebuilt wheels?
 
-Linux (x86_64, ARM64), macOS (Intel and Apple Silicon) and Windows (AMD64 and
-32-bit). Wheels are built and tested on each platform.
+Linux (x86_64, ARM64), macOS (Intel and Apple Silicon) and Windows (AMD64,
+32-bit and ARM64). Wheels are built and tested on each platform.
 
 ### Why is it faster than the original `tgcrypto`?
 
@@ -347,8 +350,8 @@ Open an issue at
 
 - Neither this project nor the original has received a formal third-party audit.
   Do not treat it as a certified cryptographic module.
-- AES-NI is detected at runtime and preferred. It uses constant-time AES
-  instructions.
+- Hardware AES (AES-NI on x86, NEON on ARM64) is detected at runtime and
+  preferred. It uses constant-time AES instructions.
 - The portable fallback (no hardware AES, or built with
   `TGCRYPTO_NO_AESNI`/`TGCRYPTO_NO_NEON`) is a table-based implementation and
   is not hardened against cache-timing side channels.

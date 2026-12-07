@@ -160,6 +160,31 @@ jobs:
       - name: Run tests
         run: python -m pytest
 
+  test-windows-arm:
+    name: Test NEON build (Windows ARM64, MSVC)
+    runs-on: windows-11-arm
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install dependencies
+        run: python -m pip install setuptools pytest pycryptodome cryptography
+
+      - name: Build and install extension
+        run: python -m pip install .
+
+      - name: Run tests
+        run: python -m pytest
+
   test-sanitizers:
     name: Test with ASan/UBSan (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -279,7 +304,7 @@ jobs:
 
   publish:
     name: Publish to PyPI
-    needs: [test, test-freethreaded, test-software, sdist, build_wheels]
+    needs: [test, test-freethreaded, test-software, test-software-neon, test-windows-arm, test-sanitizers, sdist, build_wheels]
     if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
