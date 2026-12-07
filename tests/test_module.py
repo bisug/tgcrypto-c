@@ -24,6 +24,10 @@ class TestModuleSurface(unittest.TestCase):
         ):
             self.assertTrue(callable(getattr(tgcrypto, name)), name)
 
+    def test_hardware_aes_available_returns_bool(self):
+        # Type only: the value depends on the host CPU and build flags.
+        self.assertEqual(type(tgcrypto.hardware_aes_available()), bool)
+
     def test_type_stub_shipped_in_source_tree(self):
         stub = os.path.join(os.path.dirname(__file__), "..", "tgcrypto.pyi")
         if not os.path.exists(stub):

@@ -1,5 +1,6 @@
 # Streaming contexts: equivalence with one-shot calls, lifecycle, errors.
 import os
+import pickle
 import unittest
 
 import tgcrypto
@@ -172,6 +173,36 @@ class TestContextLifecycle(unittest.TestCase):
             ctx.update(bytes(16)),
             tgcrypto.CTRContext(KEY, bytes(16)).update(bytes(16)),
         )
+
+
+class TestContextReprAndPickle(unittest.TestCase):
+    ARGS = (
+        (tgcrypto.CTRContext, (KEY, bytes(16))),
+        (tgcrypto.IGEContext, (KEY, bytes(32))),
+        (tgcrypto.CBCContext, (KEY, bytes(16))),
+    )
+
+    def test_repr_shows_initialized_only(self):
+        for cls, args in self.ARGS:
+            with self.subTest(cls=cls.__name__):
+                self.assertEqual(
+                    repr(cls(*args)), f"{cls.__name__}(initialized=True)"
+                )
+                self.assertEqual(
+                    repr(cls.__new__(cls)), f"{cls.__name__}(initialized=False)"
+                )
+
+    def test_contexts_cannot_be_pickled(self):
+        for cls, args in self.ARGS:
+            with self.subTest(cls=cls.__name__):
+                with self.assertRaises(TypeError):
+                    pickle.dumps(cls(*args))
+
+    def test_contexts_cannot_be_subclassed(self):
+        for cls, _args in self.ARGS:
+            with self.subTest(cls=cls.__name__):
+                with self.assertRaises(TypeError):
+                    type("Sub" + cls.__name__, (cls,), {})
 
 
 if __name__ == "__main__":

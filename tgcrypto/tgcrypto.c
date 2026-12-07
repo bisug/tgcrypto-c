@@ -448,6 +448,17 @@ static PyObject *cbc256_decrypt(PyObject *self, PyObject *const *args, Py_ssize_
     return cbc(args, nargs, 0);
 }
 
+static PyObject *hardware_aes_available(PyObject *self, PyObject *unused) {
+    (void) self;
+    (void) unused;
+
+#if TGCRYPTO_HARDWARE_AES
+    return PyBool_FromLong(tgcrypto_hw_available());
+#else
+    return PyBool_FromLong(0);
+#endif
+}
+
 static int ensure_context_lock(PyThread_type_lock *lock) {
     if (*lock == NULL) {
         *lock = PyThread_allocate_lock();
@@ -616,10 +627,25 @@ static PyObject *ctr_context_update(CTRContextObject *self, PyObject *const *arg
     return out;
 }
 
+static PyObject *ctr_context_repr(CTRContextObject *self) {
+    return PyUnicode_FromFormat("CTRContext(initialized=%s)",
+                                self->initialized ? "True" : "False");
+}
+
+static PyObject *ctr_context_reduce(CTRContextObject *self) {
+    (void) self;
+    PyErr_SetString(PyExc_TypeError, "CTRContext cannot be pickled");
+    return NULL;
+}
+
 static PyMethodDef ctr_context_methods[] = {
     {"update", (PyCFunction) ctr_context_update, METH_FASTCALL,
      "update(data, /) -> bytes\n--\n\nEncrypt or decrypt the next data chunk."},
-    {NULL}
+        {"__reduce__", (PyCFunction) ctr_context_reduce, METH_NOARGS,
+     "Pickling is not supported."},
+    {"__getstate__", (PyCFunction) ctr_context_reduce, METH_NOARGS,
+     "Pickling is not supported."},
+{NULL}
 };
 
 static PyTypeObject CTRContextType = {
@@ -629,6 +655,7 @@ static PyTypeObject CTRContextType = {
     .tp_basicsize = sizeof(CTRContextObject),
     .tp_flags = Py_TPFLAGS_DEFAULT,
     .tp_methods = ctr_context_methods,
+    .tp_repr = (reprfunc) ctr_context_repr,
     .tp_init = (initproc) ctr_context_init,
     .tp_new = ctr_context_new,
     .tp_dealloc = (destructor) ctr_context_dealloc,
@@ -772,10 +799,25 @@ static PyObject *ige_context_update(IGEContextObject *self, PyObject *const *arg
     return out;
 }
 
+static PyObject *ige_context_repr(IGEContextObject *self) {
+    return PyUnicode_FromFormat("IGEContext(initialized=%s)",
+                                self->initialized ? "True" : "False");
+}
+
+static PyObject *ige_context_reduce(IGEContextObject *self) {
+    (void) self;
+    PyErr_SetString(PyExc_TypeError, "IGEContext cannot be pickled");
+    return NULL;
+}
+
 static PyMethodDef ige_context_methods[] = {
     {"update", (PyCFunction) ige_context_update, METH_FASTCALL,
      "update(data, /) -> bytes\n--\n\nEncrypt or decrypt the next block-aligned data chunk."},
-    {NULL}
+        {"__reduce__", (PyCFunction) ige_context_reduce, METH_NOARGS,
+     "Pickling is not supported."},
+    {"__getstate__", (PyCFunction) ige_context_reduce, METH_NOARGS,
+     "Pickling is not supported."},
+{NULL}
 };
 
 static PyTypeObject IGEContextType = {
@@ -785,6 +827,7 @@ static PyTypeObject IGEContextType = {
     .tp_basicsize = sizeof(IGEContextObject),
     .tp_flags = Py_TPFLAGS_DEFAULT,
     .tp_methods = ige_context_methods,
+    .tp_repr = (reprfunc) ige_context_repr,
     .tp_init = (initproc) ige_context_init,
     .tp_new = ige_context_new,
     .tp_dealloc = (destructor) ige_context_dealloc,
@@ -928,10 +971,25 @@ static PyObject *cbc_context_update(CBCContextObject *self, PyObject *const *arg
     return out;
 }
 
+static PyObject *cbc_context_repr(CBCContextObject *self) {
+    return PyUnicode_FromFormat("CBCContext(initialized=%s)",
+                                self->initialized ? "True" : "False");
+}
+
+static PyObject *cbc_context_reduce(CBCContextObject *self) {
+    (void) self;
+    PyErr_SetString(PyExc_TypeError, "CBCContext cannot be pickled");
+    return NULL;
+}
+
 static PyMethodDef cbc_context_methods[] = {
     {"update", (PyCFunction) cbc_context_update, METH_FASTCALL,
      "update(data, /) -> bytes\n--\n\nEncrypt or decrypt the next block-aligned data chunk."},
-    {NULL}
+        {"__reduce__", (PyCFunction) cbc_context_reduce, METH_NOARGS,
+     "Pickling is not supported."},
+    {"__getstate__", (PyCFunction) cbc_context_reduce, METH_NOARGS,
+     "Pickling is not supported."},
+{NULL}
 };
 
 static PyTypeObject CBCContextType = {
@@ -941,6 +999,7 @@ static PyTypeObject CBCContextType = {
     .tp_basicsize = sizeof(CBCContextObject),
     .tp_flags = Py_TPFLAGS_DEFAULT,
     .tp_methods = cbc_context_methods,
+    .tp_repr = (reprfunc) cbc_context_repr,
     .tp_init = (initproc) cbc_context_init,
     .tp_new = cbc_context_new,
     .tp_dealloc = (destructor) cbc_context_dealloc,
@@ -1003,6 +1062,9 @@ static PyMethodDef methods[] = {
     {"ctr256_decrypt", (PyCFunction) ctr256_decrypt, METH_FASTCALL, ctr256_decrypt_docs},
     {"cbc256_encrypt", (PyCFunction) cbc256_encrypt, METH_FASTCALL, cbc256_encrypt_docs},
     {"cbc256_decrypt", (PyCFunction) cbc256_decrypt, METH_FASTCALL, cbc256_decrypt_docs},
+    {"hardware_aes_available", (PyCFunction) hardware_aes_available, METH_NOARGS,
+     "hardware_aes_available() -> bool\n--\n\n"
+     "True if a hardware AES backend (AES-NI or NEON) is active on this CPU."},
     {NULL}
 };
 
