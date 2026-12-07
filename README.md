@@ -365,6 +365,11 @@ Open an issue at
    the known-answer tests; without them those tests skip.)
 4. Run tests: `pytest`.
 
+> **Build hygiene:** always delete `build/` between variant builds
+> (`rm -rf build`) when toggling `CFLAGS` (e.g. `TGCRYPTO_NO_AESNI` or
+> sanitizer flags); otherwise stale objects are silently reused and the
+> variant is not actually rebuilt.
+
 ## Changelog
 
 ### 1.3.4
