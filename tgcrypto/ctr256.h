@@ -21,9 +21,11 @@
 #ifndef CTR256_H
 #define CTR256_H
 
+#include <stddef.h>
+
 typedef struct tgcrypto_aes_context tgcrypto_aes_context;
 
-void ctr256_ctx(const uint8_t in[], uint8_t out[], uint32_t length,
+void ctr256_ctx(const uint8_t in[], uint8_t out[], size_t length,
                 const tgcrypto_aes_context *context, uint8_t iv[16],
                 uint8_t *state);
 

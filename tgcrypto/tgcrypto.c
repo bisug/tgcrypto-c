@@ -80,7 +80,7 @@ static PyObject *update_arg_count_error(Py_ssize_t given) {
 /* Shared argument handling for the three context update() methods. On success
  * it fills data/out/n; on failure it releases data and sets a Python error. */
 static int context_update_args(PyObject *arg, unsigned block_align,
-                               Py_buffer *data, PyObject **out, uint32_t *n) {
+                               Py_buffer *data, PyObject **out, size_t *n) {
     if (get_buffer(arg, data) < 0)
         return -1;
 
@@ -92,13 +92,7 @@ static int context_update_args(PyObject *arg, unsigned block_align,
         return -1;
     }
 
-    if ((uint64_t) data->len > (uint64_t) UINT32_MAX) {
-        PyBuffer_Release(data);
-        PyErr_SetString(PyExc_ValueError, "Data is too large (max 4294967295 bytes)");
-        return -1;
-    }
-
-    *n = (uint32_t) data->len;
+    *n = (size_t) data->len;
     *out = PyBytes_FromStringAndSize(NULL, *n);
 
     if (*out == NULL) {
@@ -153,14 +147,6 @@ static PyObject *ige(PyObject *const *args, Py_ssize_t nargs, uint8_t encrypt) {
         return NULL;
     }
 
-    /* Compare as uint64_t: casting UINT32_MAX to Py_ssize_t wraps to -1 on
-     * 32-bit platforms, which would reject every input. */
-    if ((uint64_t) data.len > (uint64_t) UINT32_MAX) {
-        release3(&data, &key, &iv);
-        PyErr_SetString(PyExc_ValueError, "Data is too large (max 4294967295 bytes)");
-        return NULL;
-    }
-
     /* IGE copies the IV into local state, so read-only buffers are fine. */
     n = data.len;
     out = PyBytes_FromStringAndSize(NULL, n);
@@ -181,10 +167,10 @@ static PyObject *ige(PyObject *const *args, Py_ssize_t nargs, uint8_t encrypt) {
 
         if (n >= TGCRYPTO_GIL_THRESHOLD) {
             Py_BEGIN_ALLOW_THREADS
-                ige256_ctx(data.buf, (uint8_t *) PyBytes_AS_STRING(out), (uint32_t) n, &context, iv_copy, encrypt);
+                ige256_ctx(data.buf, (uint8_t *) PyBytes_AS_STRING(out), n, &context, iv_copy, encrypt);
             Py_END_ALLOW_THREADS
         } else {
-            ige256_ctx(data.buf, (uint8_t *) PyBytes_AS_STRING(out), (uint32_t) n, &context, iv_copy, encrypt);
+            ige256_ctx(data.buf, (uint8_t *) PyBytes_AS_STRING(out), n, &context, iv_copy, encrypt);
         }
 
         tgcrypto_wipe(iv_copy, sizeof(iv_copy));
@@ -274,12 +260,6 @@ static PyObject *ctr(PyObject *const *args, Py_ssize_t nargs) {
         return NULL;
     }
 
-    if ((uint64_t) data.len > (uint64_t) UINT32_MAX) {
-        release4(&data, &key, &iv, &state);
-        PyErr_SetString(PyExc_ValueError, "Data is too large (max 4294967295 bytes)");
-        return NULL;
-    }
-
     n = data.len;
     out = PyBytes_FromStringAndSize(NULL, n);
 
@@ -299,10 +279,10 @@ static PyObject *ctr(PyObject *const *args, Py_ssize_t nargs) {
 
         if (n >= TGCRYPTO_GIL_THRESHOLD) {
             Py_BEGIN_ALLOW_THREADS
-                ctr256_ctx(data.buf, (uint8_t *) PyBytes_AS_STRING(out), (uint32_t) n, &context, iv_copy, &state_value);
+                ctr256_ctx(data.buf, (uint8_t *) PyBytes_AS_STRING(out), n, &context, iv_copy, &state_value);
             Py_END_ALLOW_THREADS
         } else {
-            ctr256_ctx(data.buf, (uint8_t *) PyBytes_AS_STRING(out), (uint32_t) n, &context, iv_copy, &state_value);
+            ctr256_ctx(data.buf, (uint8_t *) PyBytes_AS_STRING(out), n, &context, iv_copy, &state_value);
         }
 
         memcpy(iv.buf, iv_copy, sizeof(iv_copy));
@@ -370,12 +350,6 @@ static PyObject *cbc(PyObject *const *args, Py_ssize_t nargs, uint8_t encrypt) {
         return NULL;
     }
 
-    if ((uint64_t) data.len > (uint64_t) UINT32_MAX) {
-        release3(&data, &key, &iv);
-        PyErr_SetString(PyExc_ValueError, "Data is too large (max 4294967295 bytes)");
-        return NULL;
-    }
-
     /* CBC chains the IV through the message (it ends holding the last block),
      * so the IV must be a writable buffer. */
     if (iv.readonly) {
@@ -404,10 +378,10 @@ static PyObject *cbc(PyObject *const *args, Py_ssize_t nargs, uint8_t encrypt) {
 
         if (n >= TGCRYPTO_GIL_THRESHOLD) {
             Py_BEGIN_ALLOW_THREADS
-                cbc256_ctx(data.buf, (uint8_t *) PyBytes_AS_STRING(out), (uint32_t) n, &context, iv_copy, encrypt);
+                cbc256_ctx(data.buf, (uint8_t *) PyBytes_AS_STRING(out), n, &context, iv_copy, encrypt);
             Py_END_ALLOW_THREADS
         } else {
-            cbc256_ctx(data.buf, (uint8_t *) PyBytes_AS_STRING(out), (uint32_t) n, &context, iv_copy, encrypt);
+            cbc256_ctx(data.buf, (uint8_t *) PyBytes_AS_STRING(out), n, &context, iv_copy, encrypt);
         }
 
         memcpy(iv.buf, iv_copy, sizeof(iv_copy));
@@ -550,7 +524,7 @@ static void ctr_context_dealloc(CTRContextObject *self) {
 static PyObject *ctr_context_update(CTRContextObject *self, PyObject *const *args, Py_ssize_t nargs) {
     Py_buffer data;
     PyObject *out;
-    uint32_t n;
+    size_t n;
 
     if (nargs != 1)
         return update_arg_count_error(nargs);
@@ -700,7 +674,7 @@ static void ige_context_dealloc(IGEContextObject *self) {
 static PyObject *ige_context_update(IGEContextObject *self, PyObject *const *args, Py_ssize_t nargs) {
     Py_buffer data;
     PyObject *out;
-    uint32_t n;
+    size_t n;
 
     if (nargs != 1)
         return update_arg_count_error(nargs);
@@ -850,7 +824,7 @@ static void cbc_context_dealloc(CBCContextObject *self) {
 static PyObject *cbc_context_update(CBCContextObject *self, PyObject *const *args, Py_ssize_t nargs) {
     Py_buffer data;
     PyObject *out;
-    uint32_t n;
+    size_t n;
 
     if (nargs != 1)
         return update_arg_count_error(nargs);

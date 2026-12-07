@@ -20,12 +20,13 @@
 
 #include "aes_context.h"
 
-void ige256_ctx(const uint8_t in[], uint8_t out[], uint32_t length,
+void ige256_ctx(const uint8_t in[], uint8_t out[], size_t length,
                 const tgcrypto_aes_context *context, uint8_t iv[32],
         uint8_t encrypt) {
     uint8_t iv1[AES_BLOCK_SIZE], iv2[AES_BLOCK_SIZE];
     uint8_t chunk[AES_BLOCK_SIZE], buffer[AES_BLOCK_SIZE];
-    uint32_t i, j;
+    size_t i;
+    uint32_t j;
 
     memcpy(encrypt ? iv1 : iv2, (uint8_t *) iv, AES_BLOCK_SIZE);
     memcpy(encrypt ? iv2 : iv1, (uint8_t *) iv + AES_BLOCK_SIZE, AES_BLOCK_SIZE);

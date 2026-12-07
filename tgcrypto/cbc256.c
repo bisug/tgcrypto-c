@@ -20,11 +20,12 @@
 
 #include "aes_context.h"
 
-void cbc256_ctx(const uint8_t in[], uint8_t out[], uint32_t length,
+void cbc256_ctx(const uint8_t in[], uint8_t out[], size_t length,
         const tgcrypto_aes_context *context, uint8_t iv[16],
         uint8_t encrypt) {
     uint8_t nextIv[AES_BLOCK_SIZE];
-    uint32_t i, j;
+    size_t i;
+    uint32_t j;
 
     /* Hardware AES reads in directly; the software path below copies in -> out. */
 #if TGCRYPTO_HARDWARE_AES

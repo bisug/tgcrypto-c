@@ -21,9 +21,11 @@
 #ifndef IGE256_H
 #define IGE256_H
 
+#include <stddef.h>
+
 typedef struct tgcrypto_aes_context tgcrypto_aes_context;
 
-void ige256_ctx(const uint8_t in[], uint8_t out[], uint32_t length,
+void ige256_ctx(const uint8_t in[], uint8_t out[], size_t length,
                 const tgcrypto_aes_context *context, uint8_t iv[32],
                 uint8_t encrypt);
 

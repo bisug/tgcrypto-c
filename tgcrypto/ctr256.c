@@ -20,11 +20,12 @@
 
 #include "aes_context.h"
 
-void ctr256_ctx(const uint8_t in[], uint8_t out[], uint32_t length,
+void ctr256_ctx(const uint8_t in[], uint8_t out[], size_t length,
         const tgcrypto_aes_context *context, uint8_t iv[16],
         uint8_t *state) {
     uint8_t chunk[AES_BLOCK_SIZE];
-    uint32_t i, k;
+    size_t i;
+    uint32_t k;
 
     /* Hardware AES reads in directly; the software path below copies in -> out. */
 #if TGCRYPTO_HARDWARE_AES
@@ -33,7 +34,7 @@ void ctr256_ctx(const uint8_t in[], uint8_t out[], uint32_t length,
         tgcrypto_hw_vec ks4, ks5, ks6, ks7, c4, c5, c6, c7;
         tgcrypto_hw_vec roundKeys[15];
         tgcrypto_hw_vec keystream;
-        uint32_t processed = 0;
+        size_t processed = 0;
 
         /* Round keys are kept as bytes in the context (see aes_context.h) and
          * copied into this naturally aligned local array before use. */
@@ -195,8 +196,8 @@ void ctr256_ctx(const uint8_t in[], uint8_t out[], uint32_t length,
     memcpy(out, in, length);
     aes256_encrypt(iv, chunk, context->expandedKey);
 
-    /* Bytewise loop: the index cannot wrap for length <= UINT32_MAX, and
-     * the next keystream block is only generated when bytes remain. */
+    /* Bytewise loop over size_t: the next keystream block is only
+     * generated when bytes remain. */
     for (i = 0; i < length; ++i) {
         out[i] ^= chunk[(*state)++];
 
