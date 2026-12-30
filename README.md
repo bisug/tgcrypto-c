@@ -375,6 +375,14 @@ Open an issue at
 
 ## Changelog
 
+### 1.3.6
+
+* Fix MSVC AES-NI detection to require AES, OSXSAVE, and XMM state only (remove incorrect PCLMUL gate).
+* Hoist output-buffer access before releasing the GIL in one-shot and context calls.
+* For mutable input >= 8 KiB, snapshot up to 64 MiB under the GIL before GIL-free AES work; process larger mutable input with the GIL held. Immutable `bytes` remain zero-copy. Update buffer-semantics docs.
+* Add independent differential tests against `cryptography` (CTR/CBC/IGE, CTR counter carry, >64 MiB mutable/immutable cases).
+* Pin GitHub Actions to commit SHAs, install CI test deps from `ci/test-requirements.txt`, and add Linux wheel hardening flags.
+
 ### 1.3.5
 
 * Add ARM64 NEON hardware AES (runtime-detected, `TGCRYPTO_NO_NEON` to disable), with the software fallback tested in CI on `ubuntu-24.04-arm`. Fixes the NEON round structure (AESE/AESMC pairs, final-round XOR) found in pre-release testing.
