@@ -29,18 +29,18 @@ jobs:
         python-version: ["3.9", "3.10", "3.11", "3.12", "3.13", "3.14", "3.15"]
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
 
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
-          cache-dependency-path: pyproject.toml
+          cache-dependency-path: ci/test-requirements.txt
 
       - name: Install dependencies
-        run: python -m pip install pytest pycryptodome cryptography
+        run: python -m pip install -r ci/test-requirements.txt
 
       - name: Build and install extension
         run: python -m pip install .
@@ -58,21 +58,21 @@ jobs:
         python-version: ["3.14t", "3.15t"]
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
 
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
-          cache-dependency-path: pyproject.toml
+          cache-dependency-path: ci/test-requirements.txt
 
       - name: Confirm GIL is disabled
         run: python -c "import sys; assert not sys._is_gil_enabled(), 'expected free-threaded build'"
 
       - name: Install dependencies
-        run: python -m pip install pytest pycryptodome cryptography
+        run: python -m pip install -r ci/test-requirements.txt
 
       - name: Build and install extension
         run: python -m pip install .
@@ -86,18 +86,18 @@ jobs:
     timeout-minutes: 10
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
 
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.13"
           cache: pip
-          cache-dependency-path: pyproject.toml
+          cache-dependency-path: ci/test-requirements.txt
 
       - name: Install dependencies
-        run: python -m pip install setuptools pytest pycryptodome cryptography
+        run: python -m pip install -r ci/test-requirements.txt
 
       - name: Build and install extension without AES-NI
         env:
@@ -126,18 +126,18 @@ jobs:
     timeout-minutes: 10
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
 
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.13"
           cache: pip
-          cache-dependency-path: pyproject.toml
+          cache-dependency-path: ci/test-requirements.txt
 
       - name: Install dependencies
-        run: python -m pip install setuptools pytest pycryptodome cryptography
+        run: python -m pip install -r ci/test-requirements.txt
 
       - name: Build and install extension without NEON
         env:
@@ -166,18 +166,18 @@ jobs:
     timeout-minutes: 15
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
 
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.13"
           cache: pip
-          cache-dependency-path: pyproject.toml
+          cache-dependency-path: ci/test-requirements.txt
 
       - name: Install dependencies
-        run: python -m pip install setuptools pytest pycryptodome cryptography
+        run: python -m pip install -r ci/test-requirements.txt
 
       - name: Build and install extension
         run: python -m pip install .
@@ -195,21 +195,21 @@ jobs:
         os: [ubuntu-24.04, ubuntu-24.04-arm]
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
 
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.13"
           cache: pip
-          cache-dependency-path: pyproject.toml
+          cache-dependency-path: ci/test-requirements.txt
 
       - name: Install dependencies
         # No pycryptodome here: it dlopens with RTLD_DEEPBIND, which the ASan
         # runtime rejects. Crypto/cryptography reference tests skip cleanly
         # without it; the NIST-vector and roundtrip tests still cover the C code.
-        run: python -m pip install setuptools pytest
+        run: python -m pip install pytest==8.4.2 setuptools==82.0.1
 
       - name: Build and install extension with sanitizers
         env:
@@ -236,22 +236,22 @@ jobs:
     timeout-minutes: 10
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
 
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.13"
           cache: pip
-          cache-dependency-path: pyproject.toml
+          cache-dependency-path: ci/test-requirements.txt
 
       - name: Build sdist
         run: |
           python -m pip install build==1.6.1
           python -m build --sdist --outdir dist
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: sdist
           path: dist/*.tar.gz
@@ -277,27 +277,28 @@ jobs:
           - "cp315-* cp314t-* cp315t-*"
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
 
       - name: Restore cibuildwheel tool cache
         if: github.event_name != 'pull_request'
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ${{ runner.temp }}/cibw-cache
           key: cibw-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pyproject.toml') }}
           restore-keys: cibw-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Build wheels
-        uses: pypa/cibuildwheel@v4.3
+        uses: pypa/cibuildwheel@f9b966cfadf4109556cadc5bb39ddb72d0ce664e # v4.3
         env:
           CIBW_CACHE_PATH: ${{ runner.temp }}/cibw-cache
           CIBW_BUILD: ${{ matrix.build }}
-          CIBW_TEST_REQUIRES: pytest pycryptodome
+          CIBW_ENVIRONMENT_LINUX: CFLAGS=-O2 -D_FORTIFY_SOURCE=3 -fstack-protector-strong -Wformat -Werror=format-security LDFLAGS=-Wl,-z,relro,-z,now
+          CIBW_TEST_REQUIRES: pytest==8.4.2 pycryptodome==4.8.1
           CIBW_TEST_COMMAND: python -m pytest {project}/tests
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: cibw-wheels-${{ matrix.os }}-${{ strategy.job-index }}
           path: wheelhouse/*.whl
@@ -317,11 +318,11 @@ jobs:
       id-token: write
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
 
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.13"
 
@@ -338,7 +339,7 @@ jobs:
           print(f"tag/version match: {version}")
           PY
 
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           path: dist
           pattern: "*"
@@ -363,4 +364,4 @@ jobs:
           python -m twine check dist/*
 
       - name: Publish to PyPI
-        uses: pypa/gh-action-pypi-publish@v1.14.3
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3

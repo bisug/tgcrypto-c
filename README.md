@@ -145,11 +145,11 @@ class CBCContext:
 > (`bytearray`/`memoryview`). Immutable `bytes` there raises `BufferError`
 > instead of corrupting memory. Don't share one `iv`/`state` across threads,
 > and don't mutate `data` while a call is running. One-shot calls snapshot
-> the key and IV before releasing the GIL. Writable input of 8 KiB or more
-> is also snapshotted before the GIL-free work, up to 64 MiB; larger inputs
-> are read in place. On free-threaded Python the snapshot copy itself can
-> race with a mutating thread, so still do not mutate buffers during calls
-> there. Read-only input is always read in place.
+> the key and IV before releasing the GIL. Mutable input of 8 KiB or more is
+> snapshotted under the GIL (up to 64 MiB) before GIL-free work; larger
+> mutable input is processed with the GIL held. On free-threaded Python the
+> snapshot copy can still race with a mutating thread, so still do not mutate
+> buffers during calls there. Immutable `bytes` input is read in place.
 
 `CTRContext.update()` is equivalent to repeated `ctr256_encrypt()` calls and
 retains the counter internally. It can also decrypt, because CTR encryption
@@ -374,6 +374,14 @@ Open an issue at
 > variant is not actually rebuilt.
 
 ## Changelog
+
+### 1.3.6
+
+* Fix MSVC AES-NI detection to require AES, OSXSAVE, and XMM state only (remove incorrect PCLMUL gate).
+* Hoist output-buffer access before releasing the GIL in one-shot and context calls.
+* For mutable input >= 8 KiB, snapshot up to 64 MiB under the GIL before GIL-free AES work; process larger mutable input with the GIL held. Immutable `bytes` remain zero-copy. Update buffer-semantics docs.
+* Add independent differential tests against `cryptography` (CTR/CBC/IGE, CTR counter carry, >64 MiB mutable/immutable cases).
+* Pin GitHub Actions to commit SHAs, install CI test deps from `ci/test-requirements.txt`, and add Linux wheel hardening flags.
 
 ### 1.3.5
 

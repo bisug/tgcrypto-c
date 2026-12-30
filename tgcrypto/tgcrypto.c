@@ -30,7 +30,7 @@
 #include "ctr256.h"
 #include "cbc256.h"
 
-#define TGCRYPTO_VERSION "1.3.5"
+#define TGCRYPTO_VERSION "1.3.6"
 
 #define DESCRIPTION "Fast and Portable Cryptography Extension Library for Pyrogram\n" \
     "TgCrypto is part of Pyrogram, a Telegram MTProto library for Python\n" \
@@ -41,10 +41,10 @@
  * threads benefit from running concurrently. */
 #define TGCRYPTO_GIL_THRESHOLD 8192
 
-/* shortcut: writable-input snapshots are capped at 64 MiB so peak memory
- * stays bounded on huge calls; larger inputs fall back to reading the live
- * buffer (caller must not mutate during the call). Raise or remove the cap
- * when internal chunked processing replaces the whole-buffer copy. */
+/* Mutable (non-bytes) inputs are never read during GIL-free AES work.
+ * <=64 MiB: one full snapshot copied under GIL, then GIL-free crypto.
+ * >64 MiB: crypto runs with GIL held (consistent, serialized).
+ * bytes objects are immutable and read in place (GIL-free when large). */
 #define TGCRYPTO_SNAPSHOT_MAX (64u * 1024u * 1024u)
 
 static void release3(Py_buffer *a, Py_buffer *b, Py_buffer *c) {
@@ -109,30 +109,6 @@ static int context_update_args(PyObject *arg, unsigned block_align,
     return 0;
 }
 
-/* Snapshot writable input before releasing the GIL: another thread mutating
- * a bytearray during a large call must not change the bytes being processed.
- * Readonly buffers keep the zero-copy path; allocation failure falls back to
- * reading the live buffer. Returns NULL when no snapshot was taken. */
-static uint8_t *snapshot_input(Py_buffer *data, size_t n) {
-    uint8_t *copy;
-
-    if (n < TGCRYPTO_GIL_THRESHOLD || n > TGCRYPTO_SNAPSHOT_MAX || data->readonly)
-        return NULL;
-
-    copy = PyMem_Malloc(n);
-    if (copy == NULL)
-        return NULL;
-
-    memcpy(copy, data->buf, n);
-    return copy;
-}
-
-static void free_snapshot(uint8_t *copy, size_t n) {
-    if (copy != NULL) {
-        tgcrypto_wipe(copy, n);
-        PyMem_Free(copy);
-    }
-}
 
 static PyObject *ige(PyObject *const *args, Py_ssize_t nargs, uint8_t encrypt) {
     Py_buffer data, key, iv;
@@ -197,18 +173,39 @@ static PyObject *ige(PyObject *const *args, Py_ssize_t nargs, uint8_t encrypt) {
         memcpy(iv_copy, iv.buf, sizeof(iv_copy));
 
         {
-            uint8_t *snapshot = snapshot_input(&data, n);
-            const uint8_t *input = snapshot != NULL ? snapshot : (const uint8_t *) data.buf;
+            uint8_t *outbuf = (uint8_t *) PyBytes_AS_STRING(out);
+            const int immutable = PyBytes_Check(data.obj);
 
-            if (n >= TGCRYPTO_GIL_THRESHOLD) {
+            if (n < TGCRYPTO_GIL_THRESHOLD || immutable) {
+                const uint8_t *input = (const uint8_t *) data.buf;
+                if (n >= TGCRYPTO_GIL_THRESHOLD) {
+                    Py_BEGIN_ALLOW_THREADS
+                        ige256_ctx(input, outbuf, n, &context, iv_copy, encrypt);
+                    Py_END_ALLOW_THREADS
+                } else {
+                    ige256_ctx(input, outbuf, n, &context, iv_copy, encrypt);
+                }
+            } else if (n <= TGCRYPTO_SNAPSHOT_MAX) {
+                uint8_t *snapshot = PyMem_Malloc(n);
+
+                if (snapshot == NULL) {
+                    tgcrypto_wipe(iv_copy, sizeof(iv_copy));
+                    tgcrypto_aes_context_wipe(&context);
+                    Py_DECREF(out);
+                    release3(&data, &key, &iv);
+                    return PyErr_NoMemory();
+                }
+
+                memcpy(snapshot, (const uint8_t *) data.buf, n);
                 Py_BEGIN_ALLOW_THREADS
-                    ige256_ctx(input, (uint8_t *) PyBytes_AS_STRING(out), n, &context, iv_copy, encrypt);
+                    ige256_ctx(snapshot, outbuf, n, &context, iv_copy, encrypt);
                 Py_END_ALLOW_THREADS
+                tgcrypto_wipe(snapshot, n);
+                PyMem_Free(snapshot);
             } else {
-                ige256_ctx(input, (uint8_t *) PyBytes_AS_STRING(out), n, &context, iv_copy, encrypt);
+                /* >64 MiB mutable: hold GIL to avoid torn reads. */
+                ige256_ctx((const uint8_t *) data.buf, outbuf, n, &context, iv_copy, encrypt);
             }
-
-            free_snapshot(snapshot, n);
         }
 
         tgcrypto_wipe(iv_copy, sizeof(iv_copy));
@@ -316,18 +313,39 @@ static PyObject *ctr(PyObject *const *args, Py_ssize_t nargs) {
         memcpy(iv_copy, iv.buf, sizeof(iv_copy));
 
         {
-            uint8_t *snapshot = snapshot_input(&data, n);
-            const uint8_t *input = snapshot != NULL ? snapshot : (const uint8_t *) data.buf;
+            uint8_t *outbuf = (uint8_t *) PyBytes_AS_STRING(out);
+            const int immutable = PyBytes_Check(data.obj);
 
-            if (n >= TGCRYPTO_GIL_THRESHOLD) {
+            if (n < TGCRYPTO_GIL_THRESHOLD || immutable) {
+                const uint8_t *input = (const uint8_t *) data.buf;
+                if (n >= TGCRYPTO_GIL_THRESHOLD) {
+                    Py_BEGIN_ALLOW_THREADS
+                        ctr256_ctx(input, outbuf, n, &context, iv_copy, &state_value);
+                    Py_END_ALLOW_THREADS
+                } else {
+                    ctr256_ctx(input, outbuf, n, &context, iv_copy, &state_value);
+                }
+            } else if (n <= TGCRYPTO_SNAPSHOT_MAX) {
+                uint8_t *snapshot = PyMem_Malloc(n);
+
+                if (snapshot == NULL) {
+                    tgcrypto_wipe(iv_copy, sizeof(iv_copy));
+                    tgcrypto_aes_context_wipe(&context);
+                    Py_DECREF(out);
+                    release4(&data, &key, &iv, &state);
+                    return PyErr_NoMemory();
+                }
+
+                memcpy(snapshot, (const uint8_t *) data.buf, n);
                 Py_BEGIN_ALLOW_THREADS
-                    ctr256_ctx(input, (uint8_t *) PyBytes_AS_STRING(out), n, &context, iv_copy, &state_value);
+                    ctr256_ctx(snapshot, outbuf, n, &context, iv_copy, &state_value);
                 Py_END_ALLOW_THREADS
+                tgcrypto_wipe(snapshot, n);
+                PyMem_Free(snapshot);
             } else {
-                ctr256_ctx(input, (uint8_t *) PyBytes_AS_STRING(out), n, &context, iv_copy, &state_value);
+                /* >64 MiB mutable: hold GIL to avoid torn reads. */
+                ctr256_ctx((const uint8_t *) data.buf, outbuf, n, &context, iv_copy, &state_value);
             }
-
-            free_snapshot(snapshot, n);
         }
 
         memcpy(iv.buf, iv_copy, sizeof(iv_copy));
@@ -422,18 +440,39 @@ static PyObject *cbc(PyObject *const *args, Py_ssize_t nargs, uint8_t encrypt) {
         memcpy(iv_copy, iv.buf, sizeof(iv_copy));
 
         {
-            uint8_t *snapshot = snapshot_input(&data, n);
-            const uint8_t *input = snapshot != NULL ? snapshot : (const uint8_t *) data.buf;
+            uint8_t *outbuf = (uint8_t *) PyBytes_AS_STRING(out);
+            const int immutable = PyBytes_Check(data.obj);
 
-            if (n >= TGCRYPTO_GIL_THRESHOLD) {
+            if (n < TGCRYPTO_GIL_THRESHOLD || immutable) {
+                const uint8_t *input = (const uint8_t *) data.buf;
+                if (n >= TGCRYPTO_GIL_THRESHOLD) {
+                    Py_BEGIN_ALLOW_THREADS
+                        cbc256_ctx(input, outbuf, n, &context, iv_copy, encrypt);
+                    Py_END_ALLOW_THREADS
+                } else {
+                    cbc256_ctx(input, outbuf, n, &context, iv_copy, encrypt);
+                }
+            } else if (n <= TGCRYPTO_SNAPSHOT_MAX) {
+                uint8_t *snapshot = PyMem_Malloc(n);
+
+                if (snapshot == NULL) {
+                    tgcrypto_wipe(iv_copy, sizeof(iv_copy));
+                    tgcrypto_aes_context_wipe(&context);
+                    Py_DECREF(out);
+                    release3(&data, &key, &iv);
+                    return PyErr_NoMemory();
+                }
+
+                memcpy(snapshot, (const uint8_t *) data.buf, n);
                 Py_BEGIN_ALLOW_THREADS
-                    cbc256_ctx(input, (uint8_t *) PyBytes_AS_STRING(out), n, &context, iv_copy, encrypt);
+                    cbc256_ctx(snapshot, outbuf, n, &context, iv_copy, encrypt);
                 Py_END_ALLOW_THREADS
+                tgcrypto_wipe(snapshot, n);
+                PyMem_Free(snapshot);
             } else {
-                cbc256_ctx(input, (uint8_t *) PyBytes_AS_STRING(out), n, &context, iv_copy, encrypt);
+                /* >64 MiB mutable: hold GIL to avoid torn reads. */
+                cbc256_ctx((const uint8_t *) data.buf, outbuf, n, &context, iv_copy, encrypt);
             }
-
-            free_snapshot(snapshot, n);
         }
 
         memcpy(iv.buf, iv_copy, sizeof(iv_copy));
@@ -595,11 +634,7 @@ static PyObject *ctr_context_update(CTRContextObject *self, PyObject *const *arg
     if (context_update_args(args[0], 1, &data, &out, &n) < 0)
         return NULL;
 
-    uint8_t *snapshot = snapshot_input(&data, n);
-    const uint8_t *input = snapshot != NULL ? snapshot : (const uint8_t *) data.buf;
-
     if (self->lock == NULL) {
-        free_snapshot(snapshot, n);
         PyBuffer_Release(&data);
         Py_DECREF(out);
         PyErr_SetString(PyExc_RuntimeError, "context is not initialized");
@@ -610,25 +645,50 @@ static PyObject *ctr_context_update(CTRContextObject *self, PyObject *const *arg
 
     if (!self->initialized) {
         PyThread_release_lock(self->lock);
-        free_snapshot(snapshot, n);
         PyBuffer_Release(&data);
         Py_DECREF(out);
         PyErr_SetString(PyExc_RuntimeError, "context is not initialized");
         return NULL;
     }
 
-    if (n >= TGCRYPTO_GIL_THRESHOLD) {
+    uint8_t *outbuf = (uint8_t *) PyBytes_AS_STRING(out);
+    const int immutable = PyBytes_Check(data.obj);
+
+    if (n < TGCRYPTO_GIL_THRESHOLD || immutable) {
+        const uint8_t *input = (const uint8_t *) data.buf;
+        if (n >= TGCRYPTO_GIL_THRESHOLD) {
+            Py_BEGIN_ALLOW_THREADS
+                ctr256_ctx(input, outbuf, n,
+                           &self->aes, self->iv, &self->state);
+            Py_END_ALLOW_THREADS
+        } else {
+            ctr256_ctx(input, outbuf, n,
+                       &self->aes, self->iv, &self->state);
+        }
+    } else if (n <= TGCRYPTO_SNAPSHOT_MAX) {
+        uint8_t *snapshot = PyMem_Malloc(n);
+
+        if (snapshot == NULL) {
+            PyThread_release_lock(self->lock);
+            PyBuffer_Release(&data);
+            Py_DECREF(out);
+            return PyErr_NoMemory();
+        }
+
+        memcpy(snapshot, (const uint8_t *) data.buf, n);
         Py_BEGIN_ALLOW_THREADS
-            ctr256_ctx(input, (uint8_t *) PyBytes_AS_STRING(out), n,
+            ctr256_ctx(snapshot, outbuf, n,
                        &self->aes, self->iv, &self->state);
         Py_END_ALLOW_THREADS
+        tgcrypto_wipe(snapshot, n);
+        PyMem_Free(snapshot);
     } else {
-        ctr256_ctx(input, (uint8_t *) PyBytes_AS_STRING(out), n,
+        /* >64 MiB mutable: hold GIL to avoid torn reads. */
+        ctr256_ctx((const uint8_t *) data.buf, outbuf, n,
                    &self->aes, self->iv, &self->state);
     }
 
     PyThread_release_lock(self->lock);
-    free_snapshot(snapshot, n);
     PyBuffer_Release(&data);
     return out;
 }
@@ -767,11 +827,7 @@ static PyObject *ige_context_update(IGEContextObject *self, PyObject *const *arg
     if (context_update_args(args[0], AES_BLOCK_SIZE, &data, &out, &n) < 0)
         return NULL;
 
-    uint8_t *snapshot = snapshot_input(&data, n);
-    const uint8_t *input = snapshot != NULL ? snapshot : (const uint8_t *) data.buf;
-
     if (self->lock == NULL) {
-        free_snapshot(snapshot, n);
         PyBuffer_Release(&data);
         Py_DECREF(out);
         PyErr_SetString(PyExc_RuntimeError, "context is not initialized");
@@ -782,25 +838,50 @@ static PyObject *ige_context_update(IGEContextObject *self, PyObject *const *arg
 
     if (!self->initialized) {
         PyThread_release_lock(self->lock);
-        free_snapshot(snapshot, n);
         PyBuffer_Release(&data);
         Py_DECREF(out);
         PyErr_SetString(PyExc_RuntimeError, "context is not initialized");
         return NULL;
     }
 
-    if (n >= TGCRYPTO_GIL_THRESHOLD) {
+    uint8_t *outbuf = (uint8_t *) PyBytes_AS_STRING(out);
+    const int immutable = PyBytes_Check(data.obj);
+
+    if (n < TGCRYPTO_GIL_THRESHOLD || immutable) {
+        const uint8_t *input = (const uint8_t *) data.buf;
+        if (n >= TGCRYPTO_GIL_THRESHOLD) {
+            Py_BEGIN_ALLOW_THREADS
+                ige256_ctx(input, outbuf, n,
+                           &self->aes, self->iv, (uint8_t) !self->decrypt);
+            Py_END_ALLOW_THREADS
+        } else {
+            ige256_ctx(input, outbuf, n,
+                       &self->aes, self->iv, (uint8_t) !self->decrypt);
+        }
+    } else if (n <= TGCRYPTO_SNAPSHOT_MAX) {
+        uint8_t *snapshot = PyMem_Malloc(n);
+
+        if (snapshot == NULL) {
+            PyThread_release_lock(self->lock);
+            PyBuffer_Release(&data);
+            Py_DECREF(out);
+            return PyErr_NoMemory();
+        }
+
+        memcpy(snapshot, (const uint8_t *) data.buf, n);
         Py_BEGIN_ALLOW_THREADS
-            ige256_ctx(input, (uint8_t *) PyBytes_AS_STRING(out), n,
+            ige256_ctx(snapshot, outbuf, n,
                        &self->aes, self->iv, (uint8_t) !self->decrypt);
         Py_END_ALLOW_THREADS
+        tgcrypto_wipe(snapshot, n);
+        PyMem_Free(snapshot);
     } else {
-        ige256_ctx(input, (uint8_t *) PyBytes_AS_STRING(out), n,
+        /* >64 MiB mutable: hold GIL to avoid torn reads. */
+        ige256_ctx((const uint8_t *) data.buf, outbuf, n,
                    &self->aes, self->iv, (uint8_t) !self->decrypt);
     }
 
     PyThread_release_lock(self->lock);
-    free_snapshot(snapshot, n);
     PyBuffer_Release(&data);
     return out;
 }
@@ -939,11 +1020,7 @@ static PyObject *cbc_context_update(CBCContextObject *self, PyObject *const *arg
     if (context_update_args(args[0], AES_BLOCK_SIZE, &data, &out, &n) < 0)
         return NULL;
 
-    uint8_t *snapshot = snapshot_input(&data, n);
-    const uint8_t *input = snapshot != NULL ? snapshot : (const uint8_t *) data.buf;
-
     if (self->lock == NULL) {
-        free_snapshot(snapshot, n);
         PyBuffer_Release(&data);
         Py_DECREF(out);
         PyErr_SetString(PyExc_RuntimeError, "context is not initialized");
@@ -954,25 +1031,50 @@ static PyObject *cbc_context_update(CBCContextObject *self, PyObject *const *arg
 
     if (!self->initialized) {
         PyThread_release_lock(self->lock);
-        free_snapshot(snapshot, n);
         PyBuffer_Release(&data);
         Py_DECREF(out);
         PyErr_SetString(PyExc_RuntimeError, "context is not initialized");
         return NULL;
     }
 
-    if (n >= TGCRYPTO_GIL_THRESHOLD) {
+    uint8_t *outbuf = (uint8_t *) PyBytes_AS_STRING(out);
+    const int immutable = PyBytes_Check(data.obj);
+
+    if (n < TGCRYPTO_GIL_THRESHOLD || immutable) {
+        const uint8_t *input = (const uint8_t *) data.buf;
+        if (n >= TGCRYPTO_GIL_THRESHOLD) {
+            Py_BEGIN_ALLOW_THREADS
+                cbc256_ctx(input, outbuf, n,
+                           &self->aes, self->iv, (uint8_t) !self->decrypt);
+            Py_END_ALLOW_THREADS
+        } else {
+            cbc256_ctx(input, outbuf, n,
+                       &self->aes, self->iv, (uint8_t) !self->decrypt);
+        }
+    } else if (n <= TGCRYPTO_SNAPSHOT_MAX) {
+        uint8_t *snapshot = PyMem_Malloc(n);
+
+        if (snapshot == NULL) {
+            PyThread_release_lock(self->lock);
+            PyBuffer_Release(&data);
+            Py_DECREF(out);
+            return PyErr_NoMemory();
+        }
+
+        memcpy(snapshot, (const uint8_t *) data.buf, n);
         Py_BEGIN_ALLOW_THREADS
-            cbc256_ctx(input, (uint8_t *) PyBytes_AS_STRING(out), n,
+            cbc256_ctx(snapshot, outbuf, n,
                        &self->aes, self->iv, (uint8_t) !self->decrypt);
         Py_END_ALLOW_THREADS
+        tgcrypto_wipe(snapshot, n);
+        PyMem_Free(snapshot);
     } else {
-        cbc256_ctx(input, (uint8_t *) PyBytes_AS_STRING(out), n,
+        /* >64 MiB mutable: hold GIL to avoid torn reads. */
+        cbc256_ctx((const uint8_t *) data.buf, outbuf, n,
                    &self->aes, self->iv, (uint8_t) !self->decrypt);
     }
 
     PyThread_release_lock(self->lock);
-    free_snapshot(snapshot, n);
     PyBuffer_Release(&data);
     return out;
 }
